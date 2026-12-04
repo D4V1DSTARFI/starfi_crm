@@ -556,6 +556,9 @@ $es_global = ($id_agente === 1 || $rol_agente === 'MASTER' || $rol_agente === 'M
                     </div>
                 </div>
 
+                <!-- BANNER DE BLOQUEO PREVENTIVO POR MORA WABA (SUSPENDIDA_POR_MORA) -->
+                <div id="bannerMoraSedeCampanas" class="alert alert-danger border-danger shadow-sm mb-4 d-none" role="alert"></div>
+
                 <!-- CONTENEDOR DEL ECOSISTEMA CON BLOQUEO POR SEDE Y SPINNER DE CARGA -->
                 <div class="eco-workspace-wrapper <?= $es_global ? 'sede-locked' : '' ?>" id="ecoWorkspaceWrapper">
 

@@ -15,6 +15,7 @@
 
 require_once __DIR__ . '/../crm_sprint2_helper.php';
 require_once __DIR__ . '/../audit.php';
+require_once __DIR__ . '/WabaBillingGuardService.php';
 
 class DripRemarketingService {
 
@@ -216,7 +217,7 @@ class DripRemarketingService {
         if ($onlyCampanaId > 0) {
             $stmtC = $con->prepare("
                 SELECT * FROM campanas_difusion
-                WHERE id = ? AND drip_activo = 1 AND estado NOT IN ('CANCELADA', 'PENDIENTE_APROBACION')
+                WHERE id = ? AND drip_activo = 1 AND estado NOT IN ('CANCELADA', 'PENDIENTE_APROBACION', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA')
                 LIMIT 1
             ");
             if (!$stmtC) {
@@ -228,7 +229,7 @@ class DripRemarketingService {
                 SELECT * FROM campanas_difusion
                 WHERE drip_activo = 1
                   AND aprobado_por IS NOT NULL
-                  AND estado NOT IN ('CANCELADA', 'PENDIENTE_APROBACION')
+                  AND estado NOT IN ('CANCELADA', 'PENDIENTE_APROBACION', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA')
                 ORDER BY id ASC
             ");
             if (!$stmtC) {
@@ -380,9 +381,20 @@ class DripRemarketingService {
                     $reimpactWamid = null;
                     $finalState = null;
 
-                    // Acción 1: REIMPACTAR CON PLANTILLA OFICIAL META (respetando Cuota Diaria de Sede y Anti-Fatiga 24h CHK-CLD-02)
+                    // Acción 1: REIMPACTAR CON PLANTILLA OFICIAL META (respetando Mora, Cuota Diaria y Anti-Fatiga 24h)
                     if (in_array($accion, ['REIMPACTAR_PLANTILLA', 'AMBOS'], true) && $tplName !== '') {
-                        if (($quotaRemBySede[$sedeDest] ?? 0) <= 0) {
+                        $moraDrip = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $sedeDest);
+                        if (!$moraDrip['allowed']) {
+                            if ($accion === 'REIMPACTAR_PLANTILLA') {
+                                if ($ownTx) {
+                                    $con->rollback();
+                                    starfi_tx_set_active($con, false);
+                                } else {
+                                    @$con->query("ROLLBACK TO SAVEPOINT sp_drip_dest");
+                                }
+                                continue;
+                            }
+                        } elseif (($quotaRemBySede[$sedeDest] ?? 0) <= 0) {
                             $totalQuotaSkipped++;
                             if ($accion === 'REIMPACTAR_PLANTILLA') {
                                 if ($ownTx) {
@@ -953,6 +965,15 @@ class DripRemarketingService {
                 }
             }
             return ['ok' => true, 'wamid' => $wamid];
+        }
+
+        $errCodeDrip = intval($data['error']['code'] ?? 0);
+        $errMsgDrip  = (string)($data['error']['message'] ?? '');
+        if (WabaBillingGuardService::isMetaPaymentError($errCodeDrip, $errMsgDrip, is_array($data) ? $data : null)) {
+            $idSedeLin = intval($linea['id_sede'] ?? 0);
+            if ($idSedeLin > 0) {
+                WabaBillingGuardService::handleMetaPaymentFailure($con, $idSedeLin, 0, 'drip_remarketing', $errMsgDrip);
+            }
         }
 
         return ['ok' => false, 'wamid' => null];

@@ -13,6 +13,7 @@ date_default_timezone_set('America/Caracas');
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../core/crm_sprint2_helper.php';
 require_once __DIR__ . '/../../core/audit.php';
+require_once __DIR__ . '/../../core/services/WabaBillingGuardService.php';
 
 /**
  * Devuelve mapa de columnas existentes para tablas conocidas de facturación WABA
@@ -66,6 +67,7 @@ function starfi_waba_table_exists(mysqli $con, string $table): bool {
         'campanas_cuotas_sede'            => "SHOW TABLES LIKE 'campanas_cuotas_sede'",
         'campanas_difusion_destinatarios' => "SHOW TABLES LIKE 'campanas_difusion_destinatarios'",
         'campanas_difusion'               => "SHOW TABLES LIKE 'campanas_difusion'",
+        'cola_correos'                    => "SHOW TABLES LIKE 'cola_correos'",
     ];
     if (!isset($staticChecks[$table])) {
         return false;
@@ -211,21 +213,23 @@ function ensureWabaBillingSchema($con) {
     if (function_exists('starfi_tx_is_active') && starfi_tx_is_active($con)) {
         return;
     }
-    if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['waba_schema_v3_ready'])) {
+    if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['waba_schema_v4_ready'])) {
         return;
     }
 
     $dbHash = function_exists('starfi_db_schema_hash') ? starfi_db_schema_hash($con) : 'default';
-    $flag = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_waba_schema_v3_' . $dbHash . '.flag';
+    $flag = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_waba_schema_v4_' . $dbHash . '.flag';
     if (@file_exists($flag) && (time() - @filemtime($flag)) < 86400) {
         $colsChk = starfi_waba_table_columns($con, 'waba_ordenes_cobro');
-        if (isset($colsChk['comprobante_ruta']) && isset($colsChk['codigo_orden'])) {
+        if (isset($colsChk['comprobante_ruta']) && isset($colsChk['codigo_orden']) && isset($colsChk['fecha_vencimiento'])) {
             if (session_status() === PHP_SESSION_ACTIVE) {
-                $_SESSION['waba_schema_v3_ready'] = true;
+                $_SESSION['waba_schema_v4_ready'] = true;
             }
             return;
         }
     }
+
+    WabaBillingGuardService::ensureSchema($con);
 
     $colsOrd = starfi_waba_table_columns($con, 'waba_ordenes_cobro', true);
     if (isset($colsOrd['estado'])) {
@@ -251,8 +255,13 @@ function ensureWabaBillingSchema($con) {
         'reportado_por'        => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `reportado_por` INT DEFAULT NULL",
         'verificado_por'       => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `verificado_por` INT DEFAULT NULL",
         'fecha_verificacion'   => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `fecha_verificacion` DATETIME DEFAULT NULL",
-        'notificacion_enviada' => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `notificacion_enviada` INT NOT NULL DEFAULT 0",
-        'orden_padre_id'       => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `orden_padre_id` INT DEFAULT NULL",
+        'notificacion_enviada'     => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `notificacion_enviada` INT NOT NULL DEFAULT 0",
+        'orden_padre_id'           => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `orden_padre_id` INT DEFAULT NULL",
+        'fecha_emision'            => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `fecha_emision` DATE DEFAULT NULL",
+        'fecha_vencimiento'        => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `fecha_vencimiento` DATE DEFAULT NULL",
+        'tipo_corte'               => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `tipo_corte` VARCHAR(30) DEFAULT 'MANUAL'",
+        'aviso_por_vencer_enviado' => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `aviso_por_vencer_enviado` TINYINT(1) NOT NULL DEFAULT 0",
+        'fecha_aviso_por_vencer'   => "ALTER TABLE `waba_ordenes_cobro` ADD COLUMN `fecha_aviso_por_vencer` DATETIME DEFAULT NULL",
     ];
     foreach ($alterOrdenes as $colName => $sqlAlter) {
         if (!empty($colsOrd) && !isset($colsOrd[$colName])) {
@@ -277,10 +286,15 @@ function ensureWabaBillingSchema($con) {
 
     $colsTar = starfi_waba_table_columns($con, 'waba_tarifas_sede', true);
     $alterTarifas = [
-        'tipo_tarifa'        => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `tipo_tarifa` VARCHAR(40) NOT NULL DEFAULT 'PORCENTAJE'",
-        'valor'              => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `valor` DECIMAL(10,4) NOT NULL DEFAULT 10.0000",
-        'notas_negociacion'  => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `notas_negociacion` TEXT DEFAULT NULL",
-        'limite_facturacion' => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `limite_facturacion` DECIMAL(12,2) NOT NULL DEFAULT 0.00",
+        'tipo_tarifa'         => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `tipo_tarifa` VARCHAR(40) NOT NULL DEFAULT 'PORCENTAJE'",
+        'valor'               => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `valor` DECIMAL(10,4) NOT NULL DEFAULT 10.0000",
+        'notas_negociacion'   => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `notas_negociacion` TEXT DEFAULT NULL",
+        'limite_facturacion'  => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `limite_facturacion` DECIMAL(12,2) NOT NULL DEFAULT 0.00",
+        'ciclo_corte'         => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `ciclo_corte` VARCHAR(20) NOT NULL DEFAULT 'MENSUAL'",
+        'dia_corte'           => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `dia_corte` INT NOT NULL DEFAULT 1",
+        'dias_gracia'         => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `dias_gracia` INT NOT NULL DEFAULT 5",
+        'dias_aviso_previo'   => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `dias_aviso_previo` INT NOT NULL DEFAULT 2",
+        'bloqueo_mora_activo' => "ALTER TABLE `waba_tarifas_sede` ADD COLUMN `bloqueo_mora_activo` TINYINT(1) NOT NULL DEFAULT 1",
     ];
     foreach ($alterTarifas as $colName => $sqlAlter) {
         if (!empty($colsTar) && !isset($colsTar[$colName])) {
@@ -291,10 +305,14 @@ function ensureWabaBillingSchema($con) {
 
     $colsSede = starfi_waba_table_columns($con, 'sedes', true);
     $alterSedes = [
-        'gerente_nombre'   => "ALTER TABLE `sedes` ADD COLUMN `gerente_nombre` VARCHAR(150) DEFAULT NULL",
-        'gerente_telefono' => "ALTER TABLE `sedes` ADD COLUMN `gerente_telefono` VARCHAR(50) DEFAULT NULL",
-        'gerente_email'    => "ALTER TABLE `sedes` ADD COLUMN `gerente_email` VARCHAR(150) DEFAULT NULL",
-        'pref_not_cobro'   => "ALTER TABLE `sedes` ADD COLUMN `pref_not_cobro` VARCHAR(30) DEFAULT 'WHATSAPP'",
+        'gerente_nombre'          => "ALTER TABLE `sedes` ADD COLUMN `gerente_nombre` VARCHAR(150) DEFAULT NULL",
+        'gerente_telefono'        => "ALTER TABLE `sedes` ADD COLUMN `gerente_telefono` VARCHAR(50) DEFAULT NULL",
+        'gerente_email'           => "ALTER TABLE `sedes` ADD COLUMN `gerente_email` VARCHAR(150) DEFAULT NULL",
+        'pref_not_cobro'          => "ALTER TABLE `sedes` ADD COLUMN `pref_not_cobro` VARCHAR(30) DEFAULT 'WHATSAPP'",
+        'estado_facturacion_waba' => "ALTER TABLE `sedes` ADD COLUMN `estado_facturacion_waba` VARCHAR(30) NOT NULL DEFAULT 'AL_DIA'",
+        'motivo_suspension_waba'  => "ALTER TABLE `sedes` ADD COLUMN `motivo_suspension_waba` VARCHAR(255) DEFAULT NULL",
+        'fecha_suspension_waba'   => "ALTER TABLE `sedes` ADD COLUMN `fecha_suspension_waba` DATETIME DEFAULT NULL",
+        'ultima_alerta_pago_meta' => "ALTER TABLE `sedes` ADD COLUMN `ultima_alerta_pago_meta` DATETIME DEFAULT NULL",
     ];
     foreach ($alterSedes as $colName => $sqlAlter) {
         if (!empty($colsSede) && !isset($colsSede[$colName])) {
@@ -310,7 +328,7 @@ function ensureWabaBillingSchema($con) {
 
     @file_put_contents($flag, date('Y-m-d H:i:s'));
     if (session_status() === PHP_SESSION_ACTIVE) {
-        $_SESSION['waba_schema_v3_ready'] = true;
+        $_SESSION['waba_schema_v4_ready'] = true;
     }
 }
 
@@ -371,6 +389,24 @@ function starfi_normalize_waba_order_row(array $row): array {
     $row['comprobante_ruta'] = $compRel;
     $row['comprobante_path'] = $compRel;
     $row['comprobante_url']  = starfi_waba_receipt_secure_url($compRel);
+
+    $emisionRaw = !empty($row['fecha_emision'])
+        ? (string)$row['fecha_emision']
+        : (!empty($row['created_at']) ? substr((string)$row['created_at'], 0, 10) : date('Y-m-d'));
+    $emisionYmd = strtotime($emisionRaw) ? date('Y-m-d', strtotime($emisionRaw)) : date('Y-m-d');
+    $vencYmd = (!empty($row['fecha_vencimiento']) && strtotime((string)$row['fecha_vencimiento']))
+        ? date('Y-m-d', strtotime((string)$row['fecha_vencimiento']))
+        : date('Y-m-d', strtotime($emisionYmd . ' + 5 days'));
+
+    $row['fecha_emision']     = $emisionYmd;
+    $row['fecha_vencimiento'] = $vencYmd;
+    $row['tipo_corte']        = !empty($row['tipo_corte']) ? strtoupper(trim((string)$row['tipo_corte'])) : 'MANUAL';
+
+    $estUpper = strtoupper(trim((string)($row['estado'] ?? 'PENDIENTE')));
+    $hoyYmd   = date('Y-m-d');
+    $row['es_vencida'] = (in_array($estUpper, ['PENDIENTE', 'EN_REVISION'], true) && $vencYmd < $hoyYmd) ? 1 : 0;
+    $row['por_vencer'] = ($estUpper === 'PENDIENTE' && $vencYmd >= $hoyYmd && $vencYmd <= date('Y-m-d', strtotime($hoyYmd . ' + 2 days'))) ? 1 : 0;
+
     return $row;
 }
 
@@ -656,14 +692,19 @@ function starfi_report_waba_payment(
             @$con->query("RELEASE SAVEPOINT sp_waba_report_payment");
         }
 
+        $moraSync = WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $ordenSede, $uidParam);
+        $sedeReactivada = !empty($moraSync['reactivada']);
+
         $msgOk = ($nuevoEstado === 'PAGADO')
-            ? "El pago de la orden #$idOrden ha sido registrado y verificado como PAGADO."
+            ? "El pago de la orden #$idOrden ha sido registrado y verificado como PAGADO." . ($sedeReactivada ? " La sede fue reactivada automáticamente (AL_DIA)." : "")
             : "El pago de la orden #$idOrden fue reportado exitosamente y quedó PENDIENTE POR REVISIÓN del administrador MASTER.";
 
         return [
             'status'           => 'success',
             'message'          => $msgOk,
             'nuevo_estado'     => $nuevoEstado,
+            'sede_reactivada'  => $sedeReactivada,
+            'estado_sede_mora' => $moraSync['estado_facturacion'] ?? 'AL_DIA',
             'comprobante_ruta' => $comprobanteRelPath,
             'comprobante_path' => $comprobanteRelPath,
             'comprobante_url'  => starfi_waba_receipt_secure_url($comprobanteRelPath),
@@ -865,10 +906,18 @@ function starfi_verify_waba_payment(
             @$con->query("RELEASE SAVEPOINT sp_waba_verify_payment");
         }
 
+        $moraSync = WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $ordenSede, $uidParam);
+        $sedeReactivada = !empty($moraSync['reactivada']);
+        if ($sedeReactivada && $decisionNorm === 'APROBAR') {
+            $msg .= ' La sucursal fue reactivada automáticamente (AL_DIA) para envíos de WhatsApp API.';
+        }
+
         return [
-            'status'       => 'success',
-            'message'      => $msg,
-            'nuevo_estado' => $nuevoEstado,
+            'status'           => 'success',
+            'message'          => $msg,
+            'nuevo_estado'     => $nuevoEstado,
+            'sede_reactivada'  => $sedeReactivada,
+            'estado_sede_mora' => $moraSync['estado_facturacion'] ?? 'AL_DIA',
         ];
     } catch (Throwable $e) {
         if ($own_tx) {
@@ -1029,12 +1078,13 @@ function conciliar_consumo_sede($con, $id_sede, $fecha_desde, $fecha_hasta) {
         if (isset($meta_api_mem_cache[$cache_key_waba])) {
             $resp = $meta_api_mem_cache[$cache_key_waba];
         } else {
+            $inTxConc = (function_exists('starfi_tx_is_active') && starfi_tx_is_active($con));
             $headers = ["Authorization: Bearer " . $token_to_use, "Content-Type: application/json"];
-            $resp = ($token_to_use !== '')
+            $resp = (!$inTxConc && $token_to_use !== '' && $token_to_use !== 'temp_token')
                 ? starfi_waba_http_request("https://graph.facebook.com/v23.0/$wabaEnc?fields=$fields_req", $headers)
                 : null;
 
-            if (is_array($resp) && isset($resp['error']) && $total_sedes_waba > 1 && $token_to_use !== '') {
+            if (!$inTxConc && is_array($resp) && isset($resp['error']) && $total_sedes_waba > 1 && $token_to_use !== '' && $token_to_use !== 'temp_token') {
                 $fields_basic = "pricing_analytics.start($start_ts).end($end_ts).granularity(DAILY).dimensions(PRICING_CATEGORY),analytics.start($start_ts).end($end_ts).granularity(DAY)";
                 $resp = starfi_waba_http_request("https://graph.facebook.com/v23.0/$wabaEnc?fields=$fields_basic", $headers);
             }
@@ -1199,6 +1249,7 @@ function conciliar_consumo_sede($con, $id_sede, $fecha_desde, $fecha_hasta) {
               JOIN lineas_whatsapp l ON conv.id_linea = l.id
               WHERE l.id_sede = ?
                 AND m.origen != 'CLIENTE'
+                AND COALESCE(m.estado_envio, '') != 'FALLIDO'
                 AND m.timestamp >= ?
                 AND m.timestamp <= ?
                 $exclude_camp_wamid_sql
@@ -1284,7 +1335,18 @@ function conciliar_consumo_sede($con, $id_sede, $fecha_desde, $fecha_hasta) {
 /**
  * Envía notificaciones de orden de cobro (WhatsApp + Email) usando mysqli_prepare() y timeouts <= 8s.
  */
-function starfi_notify_waba_order(mysqli $con, int $id_orden, int $id_sede, string $fecha_desde, string $fecha_hasta, float $costo_final, string $waba_id = '', bool $is_reminder = false): int {
+function starfi_notify_waba_order(
+    mysqli $con,
+    int $id_orden,
+    int $id_sede,
+    string $fecha_desde,
+    string $fecha_hasta,
+    float $costo_final,
+    string $waba_id = '',
+    bool $is_reminder = false,
+    string $fecha_vencimiento = '',
+    string $modo_aviso = ''
+): int {
     $notificado = 0;
     $stmtS = $con->prepare("SELECT * FROM sedes WHERE id = ? LIMIT 1");
     $s = null;
@@ -1299,18 +1361,56 @@ function starfi_notify_waba_order(mysqli $con, int $id_orden, int $id_sede, stri
         return 0;
     }
 
+    if ($fecha_vencimiento === '') {
+        $stmtOv = $con->prepare("SELECT fecha_vencimiento, fecha_emision, created_at FROM waba_ordenes_cobro WHERE id = ? LIMIT 1");
+        if ($stmtOv) {
+            $stmtOv->bind_param("i", $id_orden);
+            if (@$stmtOv->execute()) {
+                $rOv = $stmtOv->get_result();
+                $rowOv = ($rOv && $rOv->num_rows > 0) ? $rOv->fetch_assoc() : null;
+                if ($rowOv) {
+                    if (!empty($rowOv['fecha_vencimiento'])) {
+                        $fecha_vencimiento = date('Y-m-d', strtotime((string)$rowOv['fecha_vencimiento']));
+                    } else {
+                        $baseEm = !empty($rowOv['fecha_emision']) ? (string)$rowOv['fecha_emision'] : substr((string)($rowOv['created_at'] ?? date('Y-m-d')), 0, 10);
+                        $cfgNot = WabaBillingGuardService::getSedeBillingConfig($con, $id_sede);
+                        $fecha_vencimiento = date('Y-m-d', strtotime($baseEm . ' + ' . intval($cfgNot['dias_gracia']) . ' days'));
+                    }
+                }
+            }
+            $stmtOv->close();
+        }
+    }
+    if ($fecha_vencimiento === '') {
+        $fecha_vencimiento = date('Y-m-d', strtotime('+5 days'));
+    }
+
+    $modoNorm = strtoupper(trim($modo_aviso));
+    if ($modoNorm === '') {
+        $modoNorm = $is_reminder ? 'RECORDATORIO' : 'EMISION';
+    }
+    $esRecordatorioOAviso = ($is_reminder || in_array($modoNorm, ['RECORDATORIO', 'POR_VENCER'], true));
+
     $gerenteNombre = trim((string)($s['gerente_nombre'] ?? '')) ?: 'Administración';
     $gerenteTel    = trim((string)($s['gerente_telefono'] ?? ($s['telefono_notificaciones'] ?? '')));
     $emailDestino  = trim((string)($s['gerente_email'] ?? ($s['correo_notificaciones'] ?? ($s['email'] ?? ''))));
-    $prefNotif     = strtoupper(trim((string)($s['pref_not_cobro'] ?? 'WHATSAPP')));
+    $prefNotif     = strtoupper(trim((string)($s['pref_not_cobro'] ?? 'AMBOS')));
+    if (!in_array($prefNotif, ['WHATSAPP', 'EMAIL', 'AMBOS'], true)) {
+        $prefNotif = 'AMBOS';
+    }
     $nombreSede    = (string)($s['nombre_sede'] ?? ('Sede #' . $id_sede));
     $montoFmt      = number_format($costo_final, 2, '.', '');
+    $inActiveTx    = (function_exists('starfi_tx_is_active') && starfi_tx_is_active($con));
 
-    $msg = $is_reminder
-        ? "Hola $gerenteNombre, le recordamos la orden de cobro *#$id_orden* para *$nombreSede* por el consumo de WhatsApp API.\n\n*Periodo:* $fecha_desde al $fecha_hasta\n*Monto Total:* $montoFmt USD\n\nPor favor coordine el pago en el módulo Órdenes WABA (modules/waba_ordenes/waba_ordenes.php)."
-        : "Hola $gerenteNombre, se ha generado la orden de cobro *#$id_orden* para *$nombreSede* por el consumo de WhatsApp API.\n\n*Periodo:* $fecha_desde al $fecha_hasta\n*Monto Total:* $montoFmt USD\n\nPor favor coordine el pago en el módulo Órdenes WABA (modules/waba_ordenes/waba_ordenes.php).";
+    if ($modoNorm === 'POR_VENCER') {
+        $msg = "⚠️ Hola $gerenteNombre, le informamos que la orden de cobro *#$id_orden* para *$nombreSede* está próxima a vencer.\n\n*Periodo:* $fecha_desde al $fecha_hasta\n*Fecha de Vencimiento:* $fecha_vencimiento\n*Monto Total:* $montoFmt USD\n\nPor favor registre su pago antes del vencimiento en Órdenes WABA (modules/waba_ordenes/waba_ordenes.php) para evitar suspensión preventiva por mora.";
+    } elseif ($esRecordatorioOAviso) {
+        $msg = "Hola $gerenteNombre, le recordamos la orden de cobro *#$id_orden* para *$nombreSede* por el consumo de WhatsApp API.\n\n*Periodo:* $fecha_desde al $fecha_hasta\n*Fecha de Vencimiento:* $fecha_vencimiento\n*Monto Total:* $montoFmt USD\n\nPor favor coordine el pago en el módulo Órdenes WABA (modules/waba_ordenes/waba_ordenes.php).";
+    } else {
+        $msg = "Hola $gerenteNombre, se ha generado la orden de cobro *#$id_orden* para *$nombreSede* por el consumo de WhatsApp API.\n\n*Periodo:* $fecha_desde al $fecha_hasta\n*Fecha de Vencimiento:* $fecha_vencimiento\n*Monto Total:* $montoFmt USD\n\nPor favor coordine el pago en el módulo Órdenes WABA (modules/waba_ordenes/waba_ordenes.php).";
+    }
 
-    if (in_array($prefNotif, ['WHATSAPP', 'AMBOS'], true) && $gerenteTel !== '') {
+    if (!$inActiveTx && in_array($prefNotif, ['WHATSAPP', 'AMBOS'], true) && $gerenteTel !== '') {
         $stmtL = $con->prepare("SELECT meta_app_id, meta_token, id_negocio FROM lineas_whatsapp WHERE id_sede = ? AND estado = 'ACTIVO' LIMIT 1");
         $l = null;
         if ($stmtL) {
@@ -1325,7 +1425,7 @@ function starfi_notify_waba_order(mysqli $con, int $id_orden, int $id_sede, stri
             $wabaTarget = $waba_id !== '' ? $waba_id : (string)($l['id_negocio'] ?? '');
             $headersJson = ["Authorization: Bearer $wabaToken", "Content-Type: application/json"];
 
-            if (!$is_reminder && $wabaTarget !== '') {
+            if (!$esRecordatorioOAviso && $wabaTarget !== '') {
                 $checkUrl = "https://graph.facebook.com/v23.0/" . rawurlencode($wabaTarget) . "/message_templates?name=notificacion_orden_cobro";
                 $resCk = starfi_waba_http_request($checkUrl, ["Authorization: Bearer $wabaToken"]);
                 if (!isset($resCk['data']) || count($resCk['data']) === 0) {
@@ -1369,7 +1469,7 @@ function starfi_notify_waba_order(mysqli $con, int $id_orden, int $id_sede, stri
             $respDec = starfi_waba_http_request($urlW, $headersJson, $payloadW);
             if (is_array($respDec) && isset($respDec['messages'])) {
                 $notificado = 1;
-            } elseif ($is_reminder) {
+            } else {
                 $payloadText = [
                     'messaging_product' => 'whatsapp',
                     'to'                => $gerenteTel,
@@ -1384,33 +1484,56 @@ function starfi_notify_waba_order(mysqli $con, int $id_orden, int $id_sede, stri
         }
     }
 
-    if ($emailDestino !== '') {
+    $debeEnviarCorreo = ($emailDestino !== '' && (in_array($prefNotif, ['EMAIL', 'AMBOS'], true) || $notificado === 0 || $gerenteTel === ''));
+    if ($debeEnviarCorreo && filter_var($emailDestino, FILTER_VALIDATE_EMAIL)) {
         require_once __DIR__ . '/../../core/services/MailerService.php';
         $mailer = new MailerService($con);
-        $tituloEmail = $is_reminder ? 'Recordatorio de Cobro' : 'Notificación de Cobro';
-        $asunto = ($is_reminder ? 'Recordatorio de Estado de Cuenta WhatsApp API - ' : 'Estado de Cuenta WhatsApp API - ') . $nombreSede;
+        if ($modoNorm === 'POR_VENCER') {
+            $tituloEmail = 'Aviso Preventivo de Vencimiento WABA';
+            $asunto = '[AVISO] Orden WABA por Vencer (' . $fecha_vencimiento . ') - ' . $nombreSede;
+            $bannerBg = '#d97706';
+        } elseif ($esRecordatorioOAviso) {
+            $tituloEmail = 'Recordatorio de Cobro WABA';
+            $asunto = 'Recordatorio de Estado de Cuenta WhatsApp API - ' . $nombreSede;
+            $bannerBg = '#2b6cb0';
+        } else {
+            $tituloEmail = 'Nueva Orden de Cobro WABA';
+            $asunto = 'Estado de Cuenta WhatsApp API - ' . $nombreSede;
+            $bannerBg = '#2b6cb0';
+        }
         $codigoDoc = "NC-" . date('Y') . "-" . str_pad((string)$id_orden, 4, '0', STR_PAD_LEFT);
         $htmlMsg = "
-        <div style='font-family: Gotham, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;'>
-            <div style='background-color: #2b6cb0; color: white; padding: 20px; text-align: center;'>
+        <div style='font-family: Segoe UI, Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;'>
+            <div style='background-color: {$bannerBg}; color: white; padding: 20px; text-align: center;'>
                 <h2 style='margin: 0;'>" . htmlspecialchars($tituloEmail, ENT_QUOTES, 'UTF-8') . "</h2>
                 <p style='margin: 5px 0 0 0; font-size: 14px; opacity: 0.9;'>Infraestructura API WhatsApp</p>
             </div>
             <div style='padding: 30px; background-color: #ffffff;'>
                 <p style='font-size: 16px; color: #333;'>Hola <strong>" . htmlspecialchars($gerenteNombre, ENT_QUOTES, 'UTF-8') . "</strong>,</p>
-                <p style='color: #4a5568; line-height: 1.6;'>Existe una orden de cobro para la sede <strong>" . htmlspecialchars($nombreSede, ENT_QUOTES, 'UTF-8') . "</strong> correspondiente a los servicios de mensajería consolidada y costos operativos.</p>
-                <div style='background-color: #f7fafc; border-left: 4px solid #3182ce; padding: 15px; margin: 20px 0;'>
-                    <p style='margin: 0 0 10px 0;'><strong>Orden #:</strong> " . htmlspecialchars($codigoDoc, ENT_QUOTES, 'UTF-8') . "</p>
-                    <p style='margin: 0 0 10px 0;'><strong>Periodo:</strong> " . htmlspecialchars($fecha_desde, ENT_QUOTES, 'UTF-8') . " al " . htmlspecialchars($fecha_hasta, ENT_QUOTES, 'UTF-8') . "</p>
+                <p style='color: #4a5568; line-height: 1.6;'>Detalle de la orden de cobro para la sede <strong>" . htmlspecialchars($nombreSede, ENT_QUOTES, 'UTF-8') . "</strong> correspondiente al servicio oficial de mensajería WhatsApp Cloud API:</p>
+                <div style='background-color: #f7fafc; border-left: 4px solid {$bannerBg}; padding: 15px; margin: 20px 0;'>
+                    <p style='margin: 0 0 8px 0;'><strong>Orden #:</strong> " . htmlspecialchars($codigoDoc, ENT_QUOTES, 'UTF-8') . "</p>
+                    <p style='margin: 0 0 8px 0;'><strong>Periodo Facturado:</strong> " . htmlspecialchars($fecha_desde, ENT_QUOTES, 'UTF-8') . " al " . htmlspecialchars($fecha_hasta, ENT_QUOTES, 'UTF-8') . "</p>
+                    <p style='margin: 0 0 8px 0;'><strong>Fecha de Vencimiento:</strong> <span style='color: #b45309; font-weight: bold;'>" . htmlspecialchars($fecha_vencimiento, ENT_QUOTES, 'UTF-8') . "</span></p>
                     <p style='margin: 0; font-size: 18px;'><strong>Monto a Pagar: <span style='color: #c53030;'>\$" . htmlspecialchars($montoFmt, ENT_QUOTES, 'UTF-8') . " USD</span></strong></p>
                 </div>
-                <p style='color: #4a5568; font-size: 14px; line-height: 1.5;'>Por favor coordine el pago correspondiente y registre su comprobante en el módulo de Órdenes WABA (<code>modules/waba_ordenes/waba_ordenes.php</code>).</p>
+                <p style='color: #4a5568; font-size: 14px; line-height: 1.5;'>Por favor coordine el pago antes de la fecha de vencimiento y registre su comprobante en el módulo de Órdenes WABA (<code>modules/waba_ordenes/waba_ordenes.php</code>) para mantener activo el despacho de campañas y plantillas.</p>
             </div>
         </div>";
 
-        $mailRes = $mailer->sendDirectEmail($emailDestino, $gerenteNombre, $asunto, $htmlMsg);
-        if (isset($mailRes['status']) && $mailRes['status'] === 'success') {
-            $notificado = 1;
+        $sentDirect = false;
+        if (!$inActiveTx) {
+            $mailRes = $mailer->sendDirectEmail($emailDestino, $gerenteNombre, $asunto, $htmlMsg);
+            if (isset($mailRes['status']) && $mailRes['status'] === 'success') {
+                $sentDirect = true;
+                $notificado = 1;
+            }
+        }
+        if (!$sentDirect) {
+            $hasCola = starfi_waba_table_exists($con, 'cola_correos');
+            if ($hasCola && $mailer->queueEmail($emailDestino, $gerenteNombre, $asunto, $htmlMsg)) {
+                $notificado = 1;
+            }
         }
     }
 
@@ -1422,7 +1545,7 @@ function starfi_notify_waba_order(mysqli $con, int $id_orden, int $id_sede, stri
  * Emisión centralizada de Orden de Cobro por Sede con bloqueo transaccional SELECT ... FOR UPDATE
  * contra duplicidad/solapamiento de periodos (100% mysqli_prepare() + registrar_auditoria()).
  */
-function emitir_orden_sede($con, $id_sede, $fecha_desde, $fecha_hasta, $orden_pendiente_id = null) {
+function emitir_orden_sede($con, $id_sede, $fecha_desde, $fecha_hasta, $orden_pendiente_id = null, string $tipo_corte = 'MANUAL', ?string $fecha_emision_override = null) {
     ensureWabaBillingSchema($con);
 
     $id_sede = intval($id_sede);
@@ -1439,6 +1562,14 @@ function emitir_orden_sede($con, $id_sede, $fecha_desde, $fecha_hasta, $orden_pe
     }
     $fecha_desde = date('Y-m-d', $tsDesde);
     $fecha_hasta = date('Y-m-d', $tsHasta);
+
+    $cfgBilling       = WabaBillingGuardService::getSedeBillingConfig($con, $id_sede);
+    $diasGraciaSede   = max(0, intval($cfgBilling['dias_gracia'] ?? 5));
+    $fechaEmisionOrd  = ($fecha_emision_override !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha_emision_override))
+        ? $fecha_emision_override
+        : date('Y-m-d');
+    $fechaVencOrd     = date('Y-m-d', strtotime($fechaEmisionOrd . ' + ' . $diasGraciaSede . ' days'));
+    $tipoCorteNorm    = strtoupper(trim($tipo_corte)) ?: 'MANUAL';
 
     $colsOrd = starfi_waba_table_columns($con, 'waba_ordenes_cobro');
     $colsDet = starfi_waba_table_columns($con, 'waba_ordenes_detalles');
@@ -1603,6 +1734,21 @@ function emitir_orden_sede($con, $id_sede, $fecha_desde, $fecha_hasta, $orden_pe
             $insTypes   .= 'i';
             $insParams[] = $id_padre;
         }
+        if (isset($colsOrd['fecha_emision'])) {
+            $insCols[]   = 'fecha_emision';
+            $insTypes   .= 's';
+            $insParams[] = $fechaEmisionOrd;
+        }
+        if (isset($colsOrd['fecha_vencimiento'])) {
+            $insCols[]   = 'fecha_vencimiento';
+            $insTypes   .= 's';
+            $insParams[] = $fechaVencOrd;
+        }
+        if (isset($colsOrd['tipo_corte'])) {
+            $insCols[]   = 'tipo_corte';
+            $insTypes   .= 's';
+            $insParams[] = $tipoCorteNorm;
+        }
 
         $placeholders = implode(', ', array_fill(0, count($insCols), '?'));
         $colsSql      = '`' . implode('`, `', $insCols) . '`';
@@ -1678,19 +1824,22 @@ function emitir_orden_sede($con, $id_sede, $fecha_desde, $fecha_hasta, $orden_pe
         registrar_auditoria(
             'waba_ordenes',
             'EMITIR_ORDEN_COBRO',
-            "Orden de cobro #$new_order_id ($codigoFinal) emitida para sede #$id_sede",
+            "Orden de cobro #$new_order_id ($codigoFinal) emitida para sede #$id_sede ($tipoCorteNorm, vence $fechaVencOrd)",
             $padreAnterior ? ['orden_padre_fusionada' => $padreAnterior] : null,
             [
-                'id_orden'         => $new_order_id,
-                'codigo_orden'     => $codigoFinal,
-                'id_sede'          => $id_sede,
-                'fecha_desde'      => $fecha_desde,
-                'fecha_hasta'      => $fecha_hasta,
-                'mensajes_totales' => $mensajes_totales,
-                'costo_meta'       => round($costo_meta, 4),
-                'margen_ganancia'  => round($margen, 4),
-                'monto_total'      => round($costo_final, 2),
-                'orden_padre_id'   => $id_padre > 0 ? $id_padre : null,
+                'id_orden'          => $new_order_id,
+                'codigo_orden'      => $codigoFinal,
+                'id_sede'           => $id_sede,
+                'fecha_desde'       => $fecha_desde,
+                'fecha_hasta'       => $fecha_hasta,
+                'fecha_emision'     => $fechaEmisionOrd,
+                'fecha_vencimiento' => $fechaVencOrd,
+                'tipo_corte'        => $tipoCorteNorm,
+                'mensajes_totales'  => $mensajes_totales,
+                'costo_meta'        => round($costo_meta, 4),
+                'margen_ganancia'   => round($margen, 4),
+                'monto_total'       => round($costo_final, 2),
+                'orden_padre_id'    => $id_padre > 0 ? $id_padre : null,
             ],
             $con,
             null,
@@ -1706,23 +1855,27 @@ function emitir_orden_sede($con, $id_sede, $fecha_desde, $fecha_hasta, $orden_pe
             @$con->query("RELEASE SAVEPOINT sp_emitir_orden");
         }
 
-        if ($own_tx) {
-            $notificado = starfi_notify_waba_order($con, $new_order_id, $id_sede, $fecha_desde, $fecha_hasta, $costo_final, $waba_id, false);
-            if ($notificado === 1 && isset($colsOrd['notificacion_enviada'])) {
-                $stmtNot = $con->prepare("UPDATE `waba_ordenes_cobro` SET `notificacion_enviada` = 1 WHERE `id` = ?");
-                if ($stmtNot) {
-                    $stmtNot->bind_param("i", $new_order_id);
-                    $stmtNot->execute();
-                    $stmtNot->close();
-                }
+        $notificado = starfi_notify_waba_order($con, $new_order_id, $id_sede, $fecha_desde, $fecha_hasta, $costo_final, $waba_id, false, $fechaVencOrd, 'EMISION');
+        if ($notificado === 1 && isset($colsOrd['notificacion_enviada'])) {
+            $stmtNot = $con->prepare("UPDATE `waba_ordenes_cobro` SET `notificacion_enviada` = 1 WHERE `id` = ?");
+            if ($stmtNot) {
+                $stmtNot->bind_param("i", $new_order_id);
+                $stmtNot->execute();
+                $stmtNot->close();
             }
         }
 
+        WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $id_sede, null, $fechaEmisionOrd);
+
         return [
-            'status'       => 'success',
-            'id_orden'     => $new_order_id,
-            'codigo_orden' => $codigoFinal,
-            'monto_total'  => round($costo_final, 2),
+            'status'               => 'success',
+            'id_orden'             => $new_order_id,
+            'codigo_orden'         => $codigoFinal,
+            'monto_total'          => round($costo_final, 2),
+            'fecha_emision'        => $fechaEmisionOrd,
+            'fecha_vencimiento'    => $fechaVencOrd,
+            'tipo_corte'           => $tipoCorteNorm,
+            'notificacion_enviada' => $notificado,
         ];
     } catch (Throwable $e) {
         $rollbackCurrentScope();
@@ -1828,7 +1981,7 @@ if (in_array($action, $master_only_actions, true) && !$es_master) {
 if ($action === 'get_sede_config') {
     $id_sede = intval($_POST['id_sede'] ?? 0);
 
-    $stmt = $con->prepare("SELECT gerente_nombre, gerente_telefono, gerente_email, pref_not_cobro FROM sedes WHERE id = ? LIMIT 1");
+    $stmt = $con->prepare("SELECT gerente_nombre, gerente_telefono, gerente_email, pref_not_cobro, estado_facturacion_waba, motivo_suspension_waba FROM sedes WHERE id = ? LIMIT 1");
     $sede_info = null;
     if ($stmt) {
         $stmt->bind_param("i", $id_sede);
@@ -1837,23 +1990,7 @@ if ($action === 'get_sede_config') {
         $stmt->close();
     }
 
-    $stmt = $con->prepare("SELECT tipo_tarifa, valor, notas_negociacion, limite_facturacion FROM waba_tarifas_sede WHERE id_sede = ? LIMIT 1");
-    $tarifa_info = null;
-    if ($stmt) {
-        $stmt->bind_param("i", $id_sede);
-        $stmt->execute();
-        $tarifa_info = $stmt->get_result()->fetch_assoc();
-        $stmt->close();
-    }
-
-    if (!$tarifa_info) {
-        $tarifa_info = [
-            'tipo_tarifa'        => 'PORCENTAJE',
-            'valor'              => 10.00,
-            'notas_negociacion'  => '',
-            'limite_facturacion' => 0.00,
-        ];
-    }
+    $tarifa_info = WabaBillingGuardService::getSedeBillingConfig($con, $id_sede);
 
     echo json_encode(['status' => 'success', 'sede' => $sede_info, 'tarifa' => $tarifa_info]);
     exit;
@@ -1865,14 +2002,37 @@ if ($action === 'save_sede_config') {
         echo json_encode(['status' => 'error', 'message' => 'Sede no válida.']);
         exit;
     }
-    $gerente_nombre     = trim((string)($_POST['gerente_nombre'] ?? ''));
-    $gerente_telefono   = trim((string)($_POST['gerente_telefono'] ?? ''));
-    $gerente_email      = trim((string)($_POST['gerente_email'] ?? ''));
-    $pref_not_cobro     = trim((string)($_POST['pref_not_cobro'] ?? 'WHATSAPP'));
-    $tipo_tarifa        = trim((string)($_POST['tipo_tarifa'] ?? 'PORCENTAJE'));
-    $valor              = floatval($_POST['valor'] ?? 10.00);
-    $limite_facturacion = floatval($_POST['limite_facturacion'] ?? 0.00);
-    $notas              = trim((string)($_POST['notas'] ?? ''));
+    $gerente_nombre      = trim((string)($_POST['gerente_nombre'] ?? ''));
+    $gerente_telefono    = trim((string)($_POST['gerente_telefono'] ?? ''));
+    $gerente_email       = trim((string)($_POST['gerente_email'] ?? ''));
+    $pref_not_cobro      = strtoupper(trim((string)($_POST['pref_not_cobro'] ?? 'WHATSAPP')));
+    if (!in_array($pref_not_cobro, ['WHATSAPP', 'EMAIL', 'AMBOS'], true)) {
+        $pref_not_cobro = 'WHATSAPP';
+    }
+    $tipo_tarifa         = strtoupper(trim((string)($_POST['tipo_tarifa'] ?? 'PORCENTAJE')));
+    $valor               = floatval($_POST['valor'] ?? 10.00);
+    $limite_facturacion  = max(0.0, floatval($_POST['limite_facturacion'] ?? 0.00));
+    $notas               = trim((string)($_POST['notas'] ?? ''));
+
+    $prevCfg = WabaBillingGuardService::getSedeBillingConfig($con, $id_sede);
+    $ciclo_corte = isset($_POST['ciclo_corte'])
+        ? strtoupper(trim((string)$_POST['ciclo_corte']))
+        : (string)$prevCfg['ciclo_corte'];
+    if (!in_array($ciclo_corte, ['MENSUAL', 'QUINCENAL', 'SOLO_UMBRAL'], true)) {
+        $ciclo_corte = 'MENSUAL';
+    }
+    $dia_corte = isset($_POST['dia_corte'])
+        ? max(1, min(28, intval($_POST['dia_corte'])))
+        : intval($prevCfg['dia_corte']);
+    $dias_gracia = isset($_POST['dias_gracia'])
+        ? max(0, min(90, intval($_POST['dias_gracia'])))
+        : intval($prevCfg['dias_gracia']);
+    $dias_aviso_previo = isset($_POST['dias_aviso_previo'])
+        ? max(1, min(30, intval($_POST['dias_aviso_previo'])))
+        : intval($prevCfg['dias_aviso_previo']);
+    $bloqueo_mora_activo = isset($_POST['bloqueo_mora_activo'])
+        ? (intval($_POST['bloqueo_mora_activo']) === 1 ? 1 : 0)
+        : intval($prevCfg['bloqueo_mora_activo']);
 
     $prevSede = null;
     $stmtPs = $con->prepare("SELECT gerente_nombre, gerente_telefono, gerente_email, pref_not_cobro FROM sedes WHERE id = ? LIMIT 1");
@@ -1884,7 +2044,7 @@ if ($action === 'save_sede_config') {
     }
 
     $prevTarifa = null;
-    $stmtPt = $con->prepare("SELECT id, tipo_tarifa, valor, notas_negociacion, limite_facturacion FROM waba_tarifas_sede WHERE id_sede = ? LIMIT 1");
+    $stmtPt = $con->prepare("SELECT * FROM waba_tarifas_sede WHERE id_sede = ? LIMIT 1");
     if ($stmtPt) {
         $stmtPt->bind_param("i", $id_sede);
         $stmtPt->execute();
@@ -1900,25 +2060,60 @@ if ($action === 'save_sede_config') {
     }
 
     if ($prevTarifa) {
-        $stmt = $con->prepare("UPDATE waba_tarifas_sede SET tipo_tarifa = ?, valor = ?, notas_negociacion = ?, limite_facturacion = ? WHERE id_sede = ?");
+        $stmt = $con->prepare(
+            "UPDATE waba_tarifas_sede
+             SET tipo_tarifa = ?, valor = ?, notas_negociacion = ?, limite_facturacion = ?,
+                 ciclo_corte = ?, dia_corte = ?, dias_gracia = ?, dias_aviso_previo = ?, bloqueo_mora_activo = ?
+             WHERE id_sede = ?"
+        );
         if ($stmt) {
-            $stmt->bind_param("sdsdi", $tipo_tarifa, $valor, $notas, $limite_facturacion, $id_sede);
+            $stmt->bind_param(
+                "sdsdsiiiii",
+                $tipo_tarifa,
+                $valor,
+                $notas,
+                $limite_facturacion,
+                $ciclo_corte,
+                $dia_corte,
+                $dias_gracia,
+                $dias_aviso_previo,
+                $bloqueo_mora_activo,
+                $id_sede
+            );
             $stmt->execute();
             $stmt->close();
         }
     } else {
-        $stmt = $con->prepare("INSERT INTO waba_tarifas_sede (id_sede, tipo_tarifa, valor, notas_negociacion, limite_facturacion) VALUES (?, ?, ?, ?, ?)");
+        $stmt = $con->prepare(
+            "INSERT INTO waba_tarifas_sede
+                (id_sede, tipo_tarifa, valor, notas_negociacion, limite_facturacion, ciclo_corte, dia_corte, dias_gracia, dias_aviso_previo, bloqueo_mora_activo)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
         if ($stmt) {
-            $stmt->bind_param("isdsd", $id_sede, $tipo_tarifa, $valor, $notas, $limite_facturacion);
+            $stmt->bind_param(
+                "isdsdsiiii",
+                $id_sede,
+                $tipo_tarifa,
+                $valor,
+                $notas,
+                $limite_facturacion,
+                $ciclo_corte,
+                $dia_corte,
+                $dias_gracia,
+                $dias_aviso_previo,
+                $bloqueo_mora_activo
+            );
             $stmt->execute();
             $stmt->close();
         }
     }
 
+    $moraSync = WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $id_sede, $id_usuario_actual);
+
     registrar_auditoria(
         'waba_ordenes',
         'ACTUALIZAR_TARIFA_SEDE',
-        "Configuración de tarifa y contacto de cobro actualizada para sede #$id_sede",
+        "Configuración de tarifa, ciclo ($ciclo_corte) y mora actualizada para sede #$id_sede",
         ['sede' => $prevSede, 'tarifa' => $prevTarifa],
         [
             'sede' => [
@@ -1928,18 +2123,28 @@ if ($action === 'save_sede_config') {
                 'pref_not_cobro'   => $pref_not_cobro,
             ],
             'tarifa' => [
-                'tipo_tarifa'        => $tipo_tarifa,
-                'valor'              => $valor,
-                'limite_facturacion' => $limite_facturacion,
-                'notas_negociacion'  => $notas,
+                'tipo_tarifa'         => $tipo_tarifa,
+                'valor'               => $valor,
+                'limite_facturacion'  => $limite_facturacion,
+                'ciclo_corte'         => $ciclo_corte,
+                'dia_corte'           => $dia_corte,
+                'dias_gracia'         => $dias_gracia,
+                'dias_aviso_previo'   => $dias_aviso_previo,
+                'bloqueo_mora_activo' => $bloqueo_mora_activo,
+                'notas_negociacion'   => $notas,
             ],
+            'estado_sede_mora' => $moraSync['estado_facturacion'] ?? 'AL_DIA',
         ],
         $con,
         $id_usuario_actual,
         $id_sede
     );
 
-    echo json_encode(['status' => 'success', 'message' => 'Configuración guardada exitosamente.']);
+    echo json_encode([
+        'status'           => 'success',
+        'message'          => 'Configuración de facturación, vencimiento y control de mora guardada exitosamente.',
+        'estado_sede_mora' => $moraSync['estado_facturacion'] ?? 'AL_DIA',
+    ]);
     exit;
 }
 
@@ -2159,10 +2364,44 @@ if ($action === 'get_orders') {
         $stmtData->close();
     }
 
+    $sedesEnMora = [];
+    if ($id_sede > 0) {
+        $evalSede = WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $id_sede);
+        if (!empty($evalSede['suspendida_por_mora'])) {
+            $sedesEnMora[] = [
+                'id_sede'           => $id_sede,
+                'nombre_sede'       => $evalSede['nombre_sede'] ?? '',
+                'deuda_vencida_usd' => $evalSede['deuda_vencida_usd'] ?? 0,
+                'motivo'            => $evalSede['motivo'] ?? '',
+            ];
+        }
+    } elseif ($es_master) {
+        $stmtSm = $con->prepare("SELECT id, nombre_sede, estado_facturacion_waba, motivo_suspension_waba FROM sedes WHERE estado = 'ACTIVO' AND estado_facturacion_waba = 'SUSPENDIDA_POR_MORA'");
+        if ($stmtSm) {
+            if (@$stmtSm->execute()) {
+                $rSm = $stmtSm->get_result();
+                while ($rSm && ($rMora = $rSm->fetch_assoc())) {
+                    $sidM = intval($rMora['id']);
+                    $evM = WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $sidM);
+                    if (!empty($evM['suspendida_por_mora'])) {
+                        $sedesEnMora[] = [
+                            'id_sede'           => $sidM,
+                            'nombre_sede'       => $rMora['nombre_sede'],
+                            'deuda_vencida_usd' => $evM['deuda_vencida_usd'] ?? 0,
+                            'motivo'            => $evM['motivo'] ?? '',
+                        ];
+                    }
+                }
+            }
+            $stmtSm->close();
+        }
+    }
+
     echo json_encode([
         'status'        => 'success',
         'is_master'     => $es_master,
         'kpis'          => $kpis,
+        'sedes_en_mora' => $sedesEnMora,
         'data'          => $data,
         'total_pages'   => $total_pages,
         'current_page'  => $page,
@@ -2450,6 +2689,10 @@ if ($action === 'delete_order') {
         );
 
         $con->commit();
+        $idSedeDel = intval($ordPrev['id_sede'] ?? 0);
+        if ($idSedeDel > 0) {
+            WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $idSedeDel, $id_usuario_actual);
+        }
         echo json_encode(['status' => 'success', 'message' => 'Orden eliminada correctamente.']);
     } catch (Throwable $e) {
         @$con->rollback();

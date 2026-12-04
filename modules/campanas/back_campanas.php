@@ -10,6 +10,7 @@ require_once __DIR__ . '/../../core/audit.php';
 require_once __DIR__ . '/../../core/IaConnector.php';
 require_once __DIR__ . '/../../core/services/MetaTemplateService.php';
 require_once __DIR__ . '/../../core/services/DripRemarketingService.php';
+require_once __DIR__ . '/../../core/services/WabaBillingGuardService.php';
 
 if (!defined('CAMPANAS_LIB_ONLY')) {
     require_once __DIR__ . '/../../core/auth.php';
@@ -1187,10 +1188,16 @@ switch ($action) {
             $kpis['costo_total_usd'] = round($kpis['costo_total_usd'], 4);
         }
 
+        $estado_mora_sede = null;
+        if ($filtro_sede > 0) {
+            $estado_mora_sede = WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $filtro_sede, $id_usuario);
+        }
+
         echo json_encode([
             'status' => 'success',
             'sede_seleccionada' => $filtro_sede,
             'es_global' => $es_global,
+            'estado_mora_sede' => $estado_mora_sede,
             'sedes' => $sedes,
             'etiquetas' => $etiquetas,
             'contactos' => $contactos,
@@ -1497,6 +1504,17 @@ switch ($action) {
 
         if ($id_sede <= 0) {
             echo json_encode(['status' => 'error', 'message' => 'Debe seleccionar la Sede emisora para la campaña.']);
+            exit;
+        }
+        $guardMoraCreate = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $id_sede);
+        if (!$guardMoraCreate['allowed']) {
+            echo json_encode([
+                'status'            => 'error',
+                'code'              => 'SUSPENDIDA_POR_MORA',
+                'message'           => $guardMoraCreate['message'],
+                'deuda_vencida_usd' => $guardMoraCreate['deuda_vencida_usd'],
+                'ordenes_vencidas'  => $guardMoraCreate['ordenes_vencidas'],
+            ]);
             exit;
         }
         if ($nombre_campana === '') {
@@ -1945,6 +1963,18 @@ switch ($action) {
         $id_sede = intval($camp['id_sede']);
         if (!$es_global && $id_sede_usuario > 0 && $id_sede !== $id_sede_usuario) {
             echo json_encode(['status' => 'error', 'message' => 'Acceso denegado: solo puede gestionar campañas de su propia sede.']);
+            exit;
+        }
+
+        $guardMoraApprove = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $id_sede);
+        if (!$guardMoraApprove['allowed']) {
+            echo json_encode([
+                'status'            => 'error',
+                'code'              => 'SUSPENDIDA_POR_MORA',
+                'message'           => $guardMoraApprove['message'],
+                'deuda_vencida_usd' => $guardMoraApprove['deuda_vencida_usd'],
+                'ordenes_vencidas'  => $guardMoraApprove['ordenes_vencidas'],
+            ]);
             exit;
         }
 
@@ -2752,6 +2782,10 @@ switch ($action) {
         foreach ($ap_rows as $cap) {
             $sid = intval($cap['id_sede']);
             $cid = intval($cap['id']);
+            $guardAp = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $sid);
+            if (!$guardAp['allowed']) {
+                continue;
+            }
             $lim_sede = 250;
             $cad_sede = 1000;
             $stmtQ = $con->prepare('SELECT limite_diario_mensajes, cadencia_ms FROM campanas_cuotas_sede WHERE id_sede = ? LIMIT 1');
@@ -2854,6 +2888,27 @@ switch ($action) {
             echo json_encode([
                 'status' => 'error',
                 'message' => 'Esta campaña aún se encuentra PENDIENTE DE APROBACIÓN. Debe ser aprobada antes de iniciar el envío.'
+            ]);
+            exit;
+        }
+        if ($camp['estado'] === 'PAUSADA_FALLO_PAGO') {
+            echo json_encode([
+                'status'          => 'payment_failed',
+                'code'            => 'META_PAYMENT_ISSUE_131042',
+                'costo_usd'       => 0.0000,
+                'paused_campaign' => true,
+                'message'         => '🚨 Campaña pausada automáticamente por fallo de pago en Meta Cloud API (PAUSADA_FALLO_PAGO). Regularice el método de pago en Meta Business Suite y pulse Reanudar.'
+            ]);
+            exit;
+        }
+        $guardMoraDisp = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $id_sede);
+        if (!$guardMoraDisp['allowed']) {
+            echo json_encode([
+                'status'            => 'mora_blocked',
+                'code'              => 'SUSPENDIDA_POR_MORA',
+                'costo_usd'         => 0.0000,
+                'deuda_vencida_usd' => $guardMoraDisp['deuda_vencida_usd'],
+                'message'           => $guardMoraDisp['message']
             ]);
             exit;
         }
@@ -3531,6 +3586,7 @@ switch ($action) {
             $stmtUpdErr = $con->prepare(
                 'UPDATE campanas_difusion_destinatarios
                  SET estado_envio = ?,
+                     costo_usd = 0.0000,
                      error_detalle = ?,
                      fecha_envio = NOW()
                  WHERE id = ?'
@@ -3543,12 +3599,33 @@ switch ($action) {
 
             actualizarContadoresRapidosCampana($con, $id_campana);
 
+            // Escudo ante Fallo Financiero en Meta Cloud API (Error 131042)
+            if (WabaBillingGuardService::isMetaPaymentError($err_code, $err_full, $resp_data)) {
+                WabaBillingGuardService::handleMetaPaymentFailure(
+                    $con,
+                    $id_sede,
+                    $id_campana,
+                    'dispatch_queue_item',
+                    $err_full,
+                    $id_usuario
+                );
+                echo json_encode([
+                    'status'          => 'payment_failed',
+                    'code'            => 'META_PAYMENT_ISSUE_131042',
+                    'telefono'        => $telefono_limpio,
+                    'costo_usd'       => 0.0000,
+                    'paused_campaign' => true,
+                    'message'         => '🚨 Cola pausada automáticamente (PAUSADA_FALLO_PAGO): Meta Cloud API rechazó el envío por falta de pago (Error 131042). Costo fijado en $0.0000 USD y alerta crítica enviada a MASTER y Sede.'
+                ]);
+                exit;
+            }
+
             registrar_auditoria(
                 'campanas',
                 'FALLO_ENVIO_CAMPANA',
                 "Fallo de despacho en campaña #{$id_campana} para {$telefono_limpio}",
                 ['id_destinatario' => $id_destinatario, 'estado_envio' => $dest_antes['estado_envio']],
-                ['id_destinatario' => $id_destinatario, 'estado_envio' => $estado_fallo, 'telefono' => $telefono_limpio],
+                ['id_destinatario' => $id_destinatario, 'estado_envio' => $estado_fallo, 'telefono' => $telefono_limpio, 'costo_usd' => 0.0000],
                 $con,
                 $id_usuario,
                 $id_sede
@@ -3557,6 +3634,7 @@ switch ($action) {
             echo json_encode([
                 'status' => 'failed',
                 'telefono' => $telefono_limpio,
+                'costo_usd' => 0.0000,
                 'message' => 'No fue posible entregar el mensaje a través de Meta API.'
             ]);
         }
@@ -3584,7 +3662,12 @@ switch ($action) {
             $rp = obtenerCampanaPorId($con, $id_campana);
             $pend = $rp ? intval($rp['pendientes']) : 0;
             $piloto = $rp ? intval($rp['piloto_automatico']) : 1;
-            $nuevo_estado = ($pend > 0) ? ($piloto === 1 ? 'PILOTO_AUTOMATICO' : 'EN_COLA_DIARIA') : 'COMPLETADA';
+            $est_actual_fin = strtoupper(trim((string)($rp['estado'] ?? '')));
+            if (in_array($est_actual_fin, ['PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA'], true)) {
+                $nuevo_estado = $est_actual_fin;
+            } else {
+                $nuevo_estado = ($pend > 0) ? ($piloto === 1 ? 'PILOTO_AUTOMATICO' : 'EN_COLA_DIARIA') : 'COMPLETADA';
+            }
 
             $stmtFin = $con->prepare('UPDATE campanas_difusion SET estado = ?, fecha_fin = NOW() WHERE id = ?');
             if ($stmtFin) {
@@ -3662,6 +3745,29 @@ switch ($action) {
         if (!$es_global && $id_sede_usuario > 0 && $id_sede !== $id_sede_usuario) {
             echo json_encode(['status' => 'error', 'message' => 'Acceso denegado: solo puede gestionar campañas de su propia sede.']);
             exit;
+        }
+
+        $guardMoraResume = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $id_sede);
+        if (!$guardMoraResume['allowed']) {
+            echo json_encode([
+                'status'            => 'error',
+                'code'              => 'SUSPENDIDA_POR_MORA',
+                'message'           => $guardMoraResume['message'],
+                'deuda_vencida_usd' => $guardMoraResume['deuda_vencida_usd'],
+                'ordenes_vencidas'  => $guardMoraResume['ordenes_vencidas'],
+            ]);
+            exit;
+        }
+
+        if ($camp['estado'] === 'PAUSADA_FALLO_PAGO') {
+            $estReact = (intval($camp['piloto_automatico'] ?? 1) === 1) ? 'PILOTO_AUTOMATICO' : 'APROBADA_EN_PROCESO';
+            $stmtReanPago = $con->prepare('UPDATE campanas_difusion SET estado = ? WHERE id = ?');
+            if ($stmtReanPago) {
+                $stmtReanPago->bind_param('si', $estReact, $id_campana);
+                @$stmtReanPago->execute();
+                $stmtReanPago->close();
+            }
+            $camp['estado'] = $estReact;
         }
 
         $hubo_mutacion = false;

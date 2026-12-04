@@ -65,7 +65,12 @@ $(document).ready(function () {
                     const sede = res.sede || {};
                     $('#configTipoTarifa').val(tarifa.tipo_tarifa || 'PORCENTAJE');
                     $('#configValorTarifa').val(tarifa.valor !== undefined ? tarifa.valor : '10.00');
+                    $('#configCicloCorte').val(tarifa.ciclo_corte || 'MENSUAL');
+                    $('#configDiaCorte').val(tarifa.dia_corte !== undefined ? tarifa.dia_corte : 1);
                     $('#configLimiteFacturacion').val(tarifa.limite_facturacion || '0.00');
+                    $('#configDiasGracia').val(tarifa.dias_gracia !== undefined ? tarifa.dias_gracia : 5);
+                    $('#configDiasAvisoPrevio').val(tarifa.dias_aviso_previo !== undefined ? tarifa.dias_aviso_previo : 2);
+                    $('#configBloqueoMora').prop('checked', parseInt(tarifa.bloqueo_mora_activo !== undefined ? tarifa.bloqueo_mora_activo : 1, 10) === 1);
                     $('#configNotas').val(tarifa.notas_negociacion || '');
                     $('#configNombreGerente').val(sede.gerente_nombre || '');
                     $('#configTelGerente').val(sede.gerente_telefono || '');
@@ -102,7 +107,12 @@ $(document).ready(function () {
             id_sede: idSede,
             tipo_tarifa: $('#configTipoTarifa').val(),
             valor: $('#configValorTarifa').val(),
+            ciclo_corte: $('#configCicloCorte').val(),
+            dia_corte: $('#configDiaCorte').val(),
             limite_facturacion: $('#configLimiteFacturacion').val(),
+            dias_gracia: $('#configDiasGracia').val(),
+            dias_aviso_previo: $('#configDiasAvisoPrevio').val(),
+            bloqueo_mora_activo: $('#configBloqueoMora').is(':checked') ? 1 : 0,
             notas: $('#configNotas').val(),
             gerente_nombre: $('#configNombreGerente').val(),
             gerente_telefono: $('#configTelGerente').val(),

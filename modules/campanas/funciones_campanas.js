@@ -295,6 +295,34 @@ async function recargarEcosistema(forzarSedeId = null) {
         ECO_STATE.etiquetas = data.etiquetas || [];
         ECO_STATE.contactos = data.contactos || [];
         ECO_STATE.campanas = data.campanas || [];
+        ECO_STATE.estadoMoraSede = data.estado_mora_sede || null;
+
+        const bannerMora = document.getElementById('bannerMoraSedeCampanas');
+        if (bannerMora) {
+            if (ECO_STATE.estadoMoraSede && ECO_STATE.estadoMoraSede.suspendida_por_mora) {
+                const deudaFmt = (parseFloat(ECO_STATE.estadoMoraSede.deuda_vencida_usd) || 0).toFixed(2);
+                const motivoSafe = escapeHtml(ECO_STATE.estadoMoraSede.motivo || 'Órdenes de cobro WABA vencidas impagas.');
+                bannerMora.innerHTML = `
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+                        <div class="d-flex align-items-start gap-3">
+                            <i class="fa-solid fa-ban fa-2x text-danger mt-1"></i>
+                            <div>
+                                <div class="fw-bold">Sucursal Suspendida Preventivamente por Mora (<code>SUSPENDIDA_POR_MORA</code>)</div>
+                                <div class="small">${motivoSafe}</div>
+                                <div class="small text-muted mt-1">El lanzamiento y despacho de difusiones se reactivará automáticamente al conciliar el pago (\$$${deudaFmt} USD).</div>
+                            </div>
+                        </div>
+                        <a href="../waba_ordenes/waba_ordenes.php" class="btn btn-danger btn-sm fw-bold shadow-sm">
+                            <i class="fa-solid fa-file-invoice-dollar me-1"></i>Ir a Órdenes WABA
+                        </a>
+                    </div>
+                `.replace('$$', '$');
+                bannerMora.classList.remove('d-none');
+            } else {
+                bannerMora.classList.add('d-none');
+                bannerMora.innerHTML = '';
+            }
+        }
 
         const selOrigen = document.getElementById('filtroAudienciaOrigen');
         if (selOrigen && !ECO_STATE.esGlobal) {
@@ -2297,6 +2325,25 @@ async function procesarColaDeEnvio(idCampana, cola, cadenciaMs, langCode = 'es')
             } else if (res.status === 'quota_reached' || res.status === 'budget_reached') {
                 logDiv.innerHTML = `<div class="text-warning fw-bold">🛡 ${escapeHtml(res.message)}</div>` + logDiv.innerHTML;
                 break;
+            } else if (res.status === 'payment_failed' || res.code === 'META_PAYMENT_ISSUE_131042') {
+                fallidos++;
+                logDiv.innerHTML = `<div class="text-danger fw-bold">🚨 ${escapeHtml(res.message || 'Cola pausada por fallo de pago en Meta (131042)')}</div>` + logDiv.innerHTML;
+                await mostrarDialogoStarfi({
+                    badge: 'ALERTA CRÍTICA • META ERROR 131042',
+                    badgeColor: '#DC2626',
+                    title: 'Difusión Pausada por Fallo de Pago en Meta',
+                    icon: 'fa-solid fa-credit-card',
+                    iconBg: 'rgba(220, 38, 38, 0.2)',
+                    iconColor: '#F87171',
+                    confirmText: 'Entendido',
+                    confirmColor: '#DC2626',
+                    bodyHtml: `<p class="mb-2">${escapeHtml(res.message || '')}</p><div class="alert alert-warning small mb-0"><strong>Protección Activa:</strong> Ningún mensaje rechazado fue cobrado (<code>$0.0000 USD</code>) y las colas pendientes quedaron protegidas en estado <code>PAUSADA_FALLO_PAGO</code>.</div>`
+                });
+                break;
+            } else if (res.status === 'mora_blocked' || res.code === 'SUSPENDIDA_POR_MORA') {
+                logDiv.innerHTML = `<div class="text-danger fw-bold">🚫 ${escapeHtml(res.message || 'Sede suspendida por mora')}</div>` + logDiv.innerHTML;
+                mostrarToastStarfi(res.message || 'Sede suspendida preventivamente por mora.', 'danger');
+                break;
             } else {
                 fallidos++;
                 logDiv.innerHTML = `<div class="text-danger">✖ [${i + 1}/${total}] Falló ${escapeHtml(item.telefono)}: ${escapeHtml(res.message || 'Error')}</div>` + logDiv.innerHTML;
@@ -2507,10 +2554,26 @@ function renderizarTablaCampanas() {
         const horaProg12 = formatearHora12h(c.hora_programada || '09:00');
         const esPendienteAprob = (c.estado === 'PENDIENTE_APROBACION');
         const esCancelada = (c.estado === 'CANCELADA');
+        const esPausadaPago = (c.estado === 'PAUSADA_FALLO_PAGO');
+        const esSuspendidaMora = (c.estado === 'SUSPENDIDA_POR_MORA');
 
         let badgeEstado = `<span class="badge bg-success-subtle text-success border border-success-subtle"><i class="fa-solid fa-circle-check me-1"></i>Completada</span>`;
         if (esCancelada) {
             badgeEstado = `<span class="badge bg-danger-subtle text-danger border border-danger-subtle">Cancelada</span>`;
+        } else if (esPausadaPago) {
+            badgeEstado = `
+                <span class="badge bg-danger text-white" title="Meta Cloud API Error 131042: Business eligibility payment issue">
+                    <i class="fa-solid fa-credit-card me-1"></i>Fallo Pago Meta
+                </span>
+                <div class="text-danger fw-semibold mt-1" style="font-size:0.66rem;">PAUSADA_FALLO_PAGO (${pend} pend.)</div>
+            `;
+        } else if (esSuspendidaMora) {
+            badgeEstado = `
+                <span class="badge bg-dark text-warning border border-warning" title="Sucursal con órdenes WABA vencidas pendientes de pago">
+                    <i class="fa-solid fa-ban me-1"></i>Mora WABA
+                </span>
+                <div class="text-danger fw-semibold mt-1" style="font-size:0.66rem;">SUSPENDIDA_POR_MORA (${pend} pend.)</div>
+            `;
         } else if (esPendienteAprob) {
             badgeEstado = `
                 <span class="badge bg-warning text-dark border border-warning">

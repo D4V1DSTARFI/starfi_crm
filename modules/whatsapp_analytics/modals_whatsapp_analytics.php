@@ -17,11 +17,11 @@
                     <div class="row mb-3">
                         <div class="col-md-6">
                             <label class="form-label fw-bold" for="masivaFechaDesde">Fecha Desde</label>
-                            <input type="date" id="masivaFechaDesde" class="form-control" value="<?= htmlspecialchars(date('Y-m-01'), ENT_QUOTES, 'UTF-8') ?>" required>
+                            <input type="date" id="masivaFechaDesde" class="form-control" autocomplete="off" value="<?= htmlspecialchars(date('Y-m-01'), ENT_QUOTES, 'UTF-8') ?>" required>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-bold" for="masivaFechaHasta">Fecha Hasta</label>
-                            <input type="date" id="masivaFechaHasta" class="form-control" value="<?= htmlspecialchars(date('Y-m-d'), ENT_QUOTES, 'UTF-8') ?>" required>
+                            <input type="date" id="masivaFechaHasta" class="form-control" autocomplete="off" value="<?= htmlspecialchars(date('Y-m-d'), ENT_QUOTES, 'UTF-8') ?>" required>
                         </div>
                     </div>
 
@@ -83,34 +83,62 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label" for="configValorTarifa">Valor Numérico</label>
-                                <input type="number" id="configValorTarifa" class="form-control" step="0.01" value="10.00">
+                                <input type="number" id="configValorTarifa" class="form-control" step="0.01" value="10.00" autocomplete="off">
                             </div>
                         </div>
                         <div class="row mb-3">
-                            <div class="col-md-6">
-                                <label class="form-label" for="configLimiteFacturacion">Límite Facturación Automática (USD)</label>
-                                <input type="number" id="configLimiteFacturacion" class="form-control" step="0.01" value="0.00" title="Si se supera este costo Meta, se factura automáticamente.">
+                            <div class="col-md-4">
+                                <label class="form-label" for="configCicloCorte">Ciclo de Cierre Automático</label>
+                                <select id="configCicloCorte" class="form-select">
+                                    <option value="MENSUAL">Mensual Automático</option>
+                                    <option value="QUINCENAL">Quincenal Automático (1 y 16)</option>
+                                    <option value="SOLO_UMBRAL">Solo por Umbral USD</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label" for="configDiaCorte">Día de Corte (1–28)</label>
+                                <input type="number" id="configDiaCorte" class="form-control" min="1" max="28" value="1" autocomplete="off">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label" for="configLimiteFacturacion">Límite Anticipado (USD)</label>
+                                <input type="number" id="configLimiteFacturacion" class="form-control" step="0.01" value="0.00" autocomplete="off" title="Si se supera este costo Meta, se factura automáticamente.">
                                 <small class="text-muted">0 = Desactivado</small>
+                            </div>
+                        </div>
+                        <div class="row mb-3 align-items-center">
+                            <div class="col-md-4">
+                                <label class="form-label" for="configDiasGracia">Días de Gracia (Vencimiento)</label>
+                                <input type="number" id="configDiasGracia" class="form-control" min="0" max="90" value="5" autocomplete="off">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label" for="configDiasAvisoPrevio">Días Aviso Pre-Vencimiento</label>
+                                <input type="number" id="configDiasAvisoPrevio" class="form-control" min="1" max="30" value="2" autocomplete="off">
+                            </div>
+                            <div class="col-md-4">
+                                <div class="form-check form-switch mt-3">
+                                    <input class="form-check-input" type="checkbox" id="configBloqueoMora" checked>
+                                    <label class="form-check-label small fw-bold text-danger" for="configBloqueoMora">Bloqueo Preventivo por Mora</label>
+                                </div>
                             </div>
                         </div>
                         <div class="mb-3">
                             <label class="form-label" for="configNotas">Notas Internas de Negociación</label>
-                            <textarea id="configNotas" class="form-control" rows="2" placeholder="Ej: Se acordó un 15% hasta 1000 mensajes..."></textarea>
+                            <textarea id="configNotas" class="form-control" rows="2" placeholder="Ej: Se acordó un 15% hasta 1000 mensajes..." autocomplete="off"></textarea>
                         </div>
 
                         <h6 class="border-bottom pb-2 mb-3 mt-4 text-primary fw-bold">Contacto de Notificación de Pagos</h6>
                         <div class="row mb-3">
                             <div class="col-md-4">
                                 <label class="form-label" for="configNombreGerente">Nombre del Gerente</label>
-                                <input type="text" id="configNombreGerente" class="form-control">
+                                <input type="text" id="configNombreGerente" class="form-control" autocomplete="off">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label" for="configTelGerente">Teléfono (WhatsApp)</label>
-                                <input type="text" id="configTelGerente" class="form-control" placeholder="584141234567">
+                                <input type="text" id="configTelGerente" class="form-control" placeholder="584141234567" autocomplete="off">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label" for="configEmailGerente">Email</label>
-                                <input type="email" id="configEmailGerente" class="form-control">
+                                <input type="email" id="configEmailGerente" class="form-control" autocomplete="off">
                             </div>
                         </div>
                         <div class="mb-3">

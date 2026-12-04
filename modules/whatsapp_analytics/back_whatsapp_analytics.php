@@ -330,7 +330,7 @@ if ($action === 'get_analytics') {
             $tot = intval($r['total']);
             if ($r['origen'] === 'CLIENTE') {
                 $local_audit['recibidos'] += $tot;
-            } else {
+            } elseif (strtoupper(trim((string)($r['estado_envio'] ?? ''))) !== 'FALLIDO') {
                 $local_audit['enviados'] += $tot;
                 if ($r['estado_envio'] === 'ENTREGADO' || $r['estado_envio'] === 'LEIDO') {
                     $local_audit['entregados'] += $tot;

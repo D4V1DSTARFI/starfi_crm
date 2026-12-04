@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../core/audit.php';
 require_once __DIR__ . '/../../core/IaConnector.php';
 require_once __DIR__ . '/../../core/services/CommercialAgendaService.php';
 require_once __DIR__ . '/../../core/services/QuickQuotePdfService.php';
+require_once __DIR__ . '/../../core/services/WabaBillingGuardService.php';
 requireAuth();
 requirePermission('bandeja');
 header('Content-Type: application/json; charset=utf-8');
@@ -2711,6 +2712,19 @@ switch ($action) {
             exit;
         }
 
+        $sede_guard_tpl = intval($chat_data['id_sede'] ?? 0);
+        if ($sede_guard_tpl > 0) {
+            $moraGuardTpl = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $sede_guard_tpl);
+            if (!$moraGuardTpl['allowed']) {
+                echo json_encode([
+                    'status'  => 'error',
+                    'code'    => 'SUSPENDIDA_POR_MORA',
+                    'message' => $moraGuardTpl['message'],
+                ]);
+                exit;
+            }
+        }
+
         $numero_destino = preg_replace('/[^0-9]/', '', (string)$chat_data['numero_whatsapp']);
         $meta_token = !empty($chat_data['meta_token']) ? trim((string)$chat_data['meta_token']) : (defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '');
         $phone_number_id = trim((string)($chat_data['phone_number_id'] ?? ''));
@@ -2818,6 +2832,9 @@ switch ($action) {
             } else {
                 $estado_envio = 'FALLIDO';
                 $error_detalle = parse_meta_error_detail($res_meta, $status_code);
+                if ($sede_guard_tpl > 0 && WabaBillingGuardService::isMetaPaymentError(intval($res_meta['error']['code'] ?? 0), (string)$error_detalle, is_array($res_meta) ? $res_meta : null)) {
+                    WabaBillingGuardService::handleMetaPaymentFailure($con, $sede_guard_tpl, 0, 'bandeja_reactivate_template', (string)$error_detalle, $agente_id);
+                }
             }
         } else {
             $estado_envio = 'FALLIDO';
@@ -2829,10 +2846,12 @@ switch ($action) {
             $contenido_log .= " | Texto: " . $rendered_preview;
         }
 
-        $stmt_log = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, tipo, origen, id_agente, contenido, id_mensaje_meta, estado_envio, error_detalle, categoria_meta) VALUES (?, 'TEXTO', 'API_TRANSACCIONAL', ?, ?, ?, ?, ?, ?)");
+        $es_pagado_tpl = ($estado_envio === 'FALLIDO') ? 0 : 1;
+        $costo_tpl_est = ($estado_envio === 'FALLIDO') ? 0.0000 : (($tpl_cat === 'UTILITY' || $tpl_cat === 'AUTHENTICATION') ? 0.0150 : 0.0700);
+        $stmt_log = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, tipo, origen, id_agente, contenido, id_mensaje_meta, estado_envio, error_detalle, categoria_meta, es_pagado, costo_meta_estimado) VALUES (?, 'TEXTO', 'API_TRANSACCIONAL', ?, ?, ?, ?, ?, ?, ?, ?)");
         $new_msg_id = 0;
         if ($stmt_log) {
-            $stmt_log->bind_param("iisssss", $conversacion_id, $agente_id, $contenido_log, $id_mensaje_meta, $estado_envio, $error_detalle, $tpl_cat);
+            $stmt_log->bind_param("iisssssid", $conversacion_id, $agente_id, $contenido_log, $id_mensaje_meta, $estado_envio, $error_detalle, $tpl_cat, $es_pagado_tpl, $costo_tpl_est);
             $stmt_log->execute();
             $new_msg_id = intval($stmt_log->insert_id);
             $stmt_log->close();

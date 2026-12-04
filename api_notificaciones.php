@@ -11,6 +11,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/core/audit.php';
+require_once __DIR__ . '/core/services/WabaBillingGuardService.php';
 
 // Política CORS restringida (solo orígenes explícitos en ALLOWED_CORS_ORIGINS o mismo host)
 $req_origin = trim((string)($_SERVER['HTTP_ORIGIN'] ?? ''));
@@ -491,6 +492,21 @@ if (strtoupper(trim((string)($row_auth['estado_linea'] ?? ''))) !== 'ACTIVO' || 
     exit;
 }
 
+if ($crm_id_sede > 0) {
+    $moraApiGuard = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $crm_id_sede);
+    if (!$moraApiGuard['allowed']) {
+        starfi_audit_api_denial(403, 'Despacho transaccional bloqueado por mora (SUSPENDIDA_POR_MORA) en sede #' . $crm_id_sede, $con, $crm_id_sede);
+        $con->close();
+        http_response_code(403);
+        echo json_encode([
+            'status'  => 'error',
+            'code'    => 'SUSPENDIDA_POR_MORA',
+            'message' => $moraApiGuard['message'],
+        ]);
+        exit;
+    }
+}
+
 $template_name = trim((string)($_POST['template_name'] ?? ''));
 if ($template_name === '' && $crm_id_sede > 0) {
     $legacy_id = ($crm_id_sede === 24) ? 23 : ($crm_id_sede - 2);
@@ -739,6 +755,11 @@ if ($status_code == 200) {
 } else {
     $response['status_envio'] = "[ERROR]";
     $status_bd = 'ERROR';
+    $errCodeApi = intval($estado['error']['code'] ?? 0);
+    $errMsgApi  = (string)($estado['error']['message'] ?? '');
+    if ($crm_id_sede > 0 && WabaBillingGuardService::isMetaPaymentError($errCodeApi, $errMsgApi, is_array($estado) ? $estado : null)) {
+        WabaBillingGuardService::handleMetaPaymentFailure($con, $crm_id_sede, 0, 'api_notificaciones', $errMsgApi);
+    }
 }
 
 $telefono_emisor = $telefonoID;
@@ -843,6 +864,8 @@ if ($id_linea > 0) {
                 $error_detalle = "Mensaje no entregable (Error Meta 131026).";
             } elseif ($code == 131049) {
                 $error_detalle = "Mensaje no entregado (Error Meta 131049).";
+            } elseif ($code == 131042) {
+                $error_detalle = "Problema de método de pago en Meta (Error 131042: Business eligibility payment issue). Costo fijado en $0.0000 USD.";
             } elseif ($code == 132000) {
                 $error_detalle = "Incompatibilidad de parámetros en plantilla (Error Meta 132000): " . ($details ?: $msg);
             } elseif ($code == 132012) {
@@ -861,10 +884,12 @@ if ($id_linea > 0) {
     $url_archivo_val = ($url_archivo_local !== '') ? $url_archivo_local : (($document_url !== '') ? $document_url : null);
     $mime_val = ($media_id !== '' || $document_url !== '') ? $upload_mime : null;
 
-    $stmt_msg = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, id_mensaje_meta, tipo, origen, contenido, url_archivo, mime_type, estado_envio, error_detalle, timestamp) VALUES (?, ?, ?, 'API_TRANSACCIONAL', ?, ?, ?, ?, ?, ?)");
+    $es_pagado_api = ($estado_envio === 'FALLIDO') ? 0 : 1;
+    $costo_est_api = ($estado_envio === 'FALLIDO') ? 0.0000 : 0.0150;
+    $stmt_msg = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, id_mensaje_meta, tipo, origen, contenido, url_archivo, mime_type, estado_envio, error_detalle, es_pagado, costo_meta_estimado, timestamp) VALUES (?, ?, ?, 'API_TRANSACCIONAL', ?, ?, ?, ?, ?, ?, ?, ?)");
     $nuevo_msg_id_api = 0;
     if ($stmt_msg) {
-        $stmt_msg->bind_param("issssssss", $id_conversacion, $id_mensaje_meta, $tipo_msg, $contenido, $url_archivo_val, $mime_val, $estado_envio, $error_detalle, $ts_now);
+        $stmt_msg->bind_param("isssssssids", $id_conversacion, $id_mensaje_meta, $tipo_msg, $contenido, $url_archivo_val, $mime_val, $estado_envio, $error_detalle, $es_pagado_api, $costo_est_api, $ts_now);
         if ($stmt_msg->execute()) {
             $nuevo_msg_id_api = intval($stmt_msg->insert_id);
         }

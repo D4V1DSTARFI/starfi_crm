@@ -111,11 +111,31 @@ $(document).ready(function () {
                         }
                     }
 
+                    const $bannerMora = $('#bannerSedesMoraWaba');
+                    if (Array.isArray(res.sedes_en_mora) && res.sedes_en_mora.length > 0) {
+                        let itemsHtml = '';
+                        res.sedes_en_mora.forEach(function (sm) {
+                            itemsHtml += '<li class="mb-1"><strong>' + escapeHtmlWaba(sm.nombre_sede || ('Sede #' + sm.id_sede)) + ':</strong> ' + escapeHtmlWaba(sm.motivo || 'Órdenes vencidas impagas') + '</li>';
+                        });
+                        $bannerMora.html(
+                            '<div class="d-flex align-items-start gap-3">' +
+                                '<i class="fas fa-ban fa-2x text-danger mt-1"></i>' +
+                                '<div>' +
+                                    '<div class="fw-bold">Bloqueo Preventivo Activo (<code>SUSPENDIDA_POR_MORA</code>)</div>' +
+                                    '<div class="small mb-1">El envío de nuevas campañas de difusión y plantillas pagas se encuentra bloqueado preventivamente hasta conciliar las órdenes vencidas:</div>' +
+                                    '<ul class="small mb-0 ps-3">' + itemsHtml + '</ul>' +
+                                '</div>' +
+                            '</div>'
+                        ).removeClass('d-none');
+                    } else {
+                        $bannerMora.addClass('d-none').empty();
+                    }
+
                     const $tbody = $('#tablaOrdenes tbody');
                     $tbody.empty();
                     currentOrdersMap = {};
 
-                    const colSpan = isMaster ? 11 : 8;
+                    const colSpan = isMaster ? 12 : 9;
                     if (!Array.isArray(res.data) || res.data.length === 0) {
                         $tbody.append('<tr><td colspan="' + colSpan + '" class="text-center py-4 text-muted">No se encontraron órdenes para los filtros seleccionados</td></tr>');
                         $('#paginationContainer').attr('style', 'display: none !important;');
@@ -183,11 +203,24 @@ $(document).ready(function () {
                         }
 
                         const codigoLabel = o.codigo_orden ? ('<br><small class="text-muted">' + escapeHtmlWaba(o.codigo_orden) + '</small>') : '';
+                        const tipoCorteTxt = String(o.tipo_corte || 'MANUAL').toUpperCase();
+                        const corteBadge = '<br><span class="badge bg-light text-secondary border mt-1" style="font-size:0.65rem;">' + escapeHtmlWaba(tipoCorteTxt) + '</span>';
+
+                        let vencBadge = '<span class="small fw-semibold">' + escapeHtmlWaba(o.fecha_vencimiento || '-') + '</span>';
+                        if (parseInt(o.es_vencida, 10) === 1) {
+                            vencBadge += '<br><span class="badge bg-danger"><i class="fas fa-triangle-exclamation me-1"></i>VENCIDA (MORA)</span>';
+                        } else if (parseInt(o.por_vencer, 10) === 1) {
+                            vencBadge += '<br><span class="badge bg-warning text-dark"><i class="fas fa-bell me-1"></i>Por Vencer</span>';
+                        } else if (estadoUpper === 'PAGADO') {
+                            vencBadge += '<br><small class="text-success">Solvente</small>';
+                        }
+
                         const tr =
                             '<tr>' +
-                                '<td><b>#' + escapeHtmlWaba(orderId) + '</b>' + codigoLabel + '</td>' +
+                                '<td><b>#' + escapeHtmlWaba(orderId) + '</b>' + codigoLabel + corteBadge + '</td>' +
                                 '<td>' + escapeHtmlWaba(o.nombre_sede || '') + '</td>' +
                                 '<td>' + escapeHtmlWaba(o.fecha_desde || '') + '<br><small class="text-muted">al ' + escapeHtmlWaba(o.fecha_hasta || '') + '</small></td>' +
+                                '<td>' + vencBadge + '</td>' +
                                 '<td>' + escapeHtmlWaba(parseInt(o.mensajes_totales, 10) || 0) + '</td>' +
                                 colsPrecios +
                                 '<td>' + badge + '</td>' +
@@ -683,6 +716,113 @@ $(document).ready(function () {
                     $btn.prop('disabled', false);
                 }
             });
+        });
+    });
+
+    // Configuración de Ciclo Automático Dual, Vencimiento y Mora por Sede (MASTER)
+    $('#selCicloMoraSede').on('change', function () {
+        const $sel = $(this);
+        const idSede = parseInt($sel.val(), 10) || 0;
+        if (idSede <= 0) {
+            $('#panelCamposCicloMora').hide();
+            $('#btnGuardarCicloMora').hide();
+            return;
+        }
+        $sel.prop('disabled', true);
+        $.ajax({
+            url: 'back_waba_ordenes.php',
+            type: 'POST',
+            dataType: 'json',
+            data: { action: 'get_sede_config', id_sede: idSede },
+            success: function (res) {
+                if (res && res.status === 'success') {
+                    const t = res.tarifa || {};
+                    const s = res.sede || {};
+                    $('#ordCfgCicloCorte').val(t.ciclo_corte || 'MENSUAL');
+                    $('#ordCfgDiaCorte').val(t.dia_corte !== undefined ? t.dia_corte : 1);
+                    $('#ordCfgLimiteFact').val((parseFloat(t.limite_facturacion) || 0).toFixed(2));
+                    $('#ordCfgTipoTarifa').val(t.tipo_tarifa || 'PORCENTAJE');
+                    $('#ordCfgValorTarifa').val(t.valor !== undefined ? t.valor : '10.00');
+                    $('#ordCfgDiasGracia').val(t.dias_gracia !== undefined ? t.dias_gracia : 5);
+                    $('#ordCfgDiasAviso').val(t.dias_aviso_previo !== undefined ? t.dias_aviso_previo : 2);
+                    $('#ordCfgBloqueoMora').prop('checked', parseInt(t.bloqueo_mora_activo !== undefined ? t.bloqueo_mora_activo : 1, 10) === 1);
+                    $('#ordCfgGerenteNom').val(s.gerente_nombre || '');
+                    $('#ordCfgGerenteTel').val(s.gerente_telefono || '');
+                    $('#ordCfgGerenteMail').val(s.gerente_email || '');
+                    $('#ordCfgPrefNotif').val(s.pref_not_cobro || 'AMBOS');
+                    $('#ordCfgNotas').val(t.notas_negociacion || '');
+
+                    const estFact = String(s.estado_facturacion_waba || 'AL_DIA').toUpperCase();
+                    if (estFact === 'SUSPENDIDA_POR_MORA') {
+                        $('#badgeEstadoMoraModal').html(
+                            '<div class="alert alert-danger py-2 small mb-0"><i class="fas fa-ban me-1"></i><strong>SUSPENDIDA_POR_MORA:</strong> ' +
+                            escapeHtmlWaba(s.motivo_suspension_waba || 'Facturas vencidas pendientes de pago.') + '</div>'
+                        );
+                    } else {
+                        $('#badgeEstadoMoraModal').html(
+                            '<div class="alert alert-success py-2 small mb-0"><i class="fas fa-check-circle me-1"></i>Estado de facturación actual: <strong>AL DÍA</strong></div>'
+                        );
+                    }
+
+                    $('#panelCamposCicloMora').fadeIn(150);
+                    $('#btnGuardarCicloMora').show();
+                } else {
+                    Swal.fire('Error', (res && res.message) ? String(res.message) : 'No se pudo obtener la configuración.', 'error');
+                }
+            },
+            error: function () {
+                Swal.fire('Error', 'Fallo de red al cargar configuración de la sede.', 'error');
+            },
+            complete: function () {
+                $sel.prop('disabled', false);
+            }
+        });
+    });
+
+    $('#formConfigCicloMora').on('submit', function (e) {
+        e.preventDefault();
+        const $btn = $('#btnGuardarCicloMora');
+        if ($btn.prop('disabled')) return;
+        const idSede = parseInt($('#selCicloMoraSede').val(), 10) || 0;
+        if (idSede <= 0) return;
+
+        $btn.prop('disabled', true);
+        $.ajax({
+            url: 'back_waba_ordenes.php',
+            type: 'POST',
+            dataType: 'json',
+            data: {
+                action: 'save_sede_config',
+                id_sede: idSede,
+                ciclo_corte: $('#ordCfgCicloCorte').val(),
+                dia_corte: $('#ordCfgDiaCorte').val(),
+                limite_facturacion: $('#ordCfgLimiteFact').val(),
+                tipo_tarifa: $('#ordCfgTipoTarifa').val(),
+                valor: $('#ordCfgValorTarifa').val(),
+                dias_gracia: $('#ordCfgDiasGracia').val(),
+                dias_aviso_previo: $('#ordCfgDiasAviso').val(),
+                bloqueo_mora_activo: $('#ordCfgBloqueoMora').is(':checked') ? 1 : 0,
+                gerente_nombre: $('#ordCfgGerenteNom').val(),
+                gerente_telefono: $('#ordCfgGerenteTel').val(),
+                gerente_email: $('#ordCfgGerenteMail').val(),
+                pref_not_cobro: $('#ordCfgPrefNotif').val(),
+                notas: $('#ordCfgNotas').val()
+            },
+            success: function (res) {
+                if (res && res.status === 'success') {
+                    $('#modalConfigCicloMora').modal('hide');
+                    Swal.fire('Guardado', String(res.message || 'Configuración guardada.'), 'success');
+                    cargarOrdenes(currentPage);
+                } else {
+                    Swal.fire('Error', (res && res.message) ? String(res.message) : 'No se pudo guardar.', 'error');
+                }
+            },
+            error: function () {
+                Swal.fire('Error', 'Fallo de red al guardar la configuración.', 'error');
+            },
+            complete: function () {
+                $btn.prop('disabled', false);
+            }
         });
     });
 });

@@ -717,14 +717,22 @@ qa_check("Conexión activa a Base de Datos Core", (bool)$con);
 
 if ($con) {
     // Asegurar esquemas ANTES de abrir la transacción para que ningún DDL haga commit implícito
+    if (!defined('WABA_CRON_LIB_ONLY')) {
+        define('WABA_CRON_LIB_ONLY', true);
+    }
     require_once $root . '/core/services/CommercialAgendaService.php';
     require_once $root . '/core/services/QuickQuotePdfService.php';
+    require_once $root . '/core/services/WabaBillingGuardService.php';
+    require_once $root . '/core/services/MailerService.php';
+    require_once $root . '/cron_waba_billing.php';
     starfi_ensure_sprint2_schema($con);
     starfi_ensure_audit_schema($con);
     ensureWabaBillingSchema($con);
+    WabaBillingGuardService::ensureSchema($con);
     ensureCampaignTables($con);
     CommercialAgendaService::ensureSchema($con);
     QuickQuotePdfService::ensureSchema($con);
+    new MailerService($con);
 
     $con->begin_transaction();
     starfi_tx_set_active($con, true);
@@ -1462,6 +1470,9 @@ if ($con) {
             'core/auth.php',
             'modules/bandeja/funciones_bandeja.js',
             'assets/js/starfi_topbar_agenda.js',
+            'modules/waba_ordenes/waba_ordenes.php',
+            'modules/waba_ordenes/modals_waba_ordenes.php',
+            'modules/whatsapp_analytics/modals_whatsapp_analytics.php',
         ] as $chkRelAuto) {
             $srcAuto = (string)file_get_contents($root . '/' . $chkRelAuto);
             if (preg_match_all('/<(input|textarea)\b[^>]*>/is', $srcAuto, $mAuto, PREG_OFFSET_CAPTURE)) {
@@ -1509,11 +1520,161 @@ if ($con) {
             implode(', ', array_merge($missingAutoGlobal, $bomRepoFiles))
         );
 
+        // =====================================================================
+        // BLOQUE OT DESGLOSADA 1/5: Ciclo Dual WABA, Vencimiento, Avisos, Error 131042 y Mora
+        // =====================================================================
+        echo "\n[OT 1/5] Verificando Ciclo Automático Dual, Vencimiento + Avisos, Escudo Meta 131042 y Control de Mora (con ROLLBACK)...\n";
+
+        // Preparar Sede 9953 efímera dedicada para pruebas limpias de facturación dual, Error 131042 y mora
+        $con->query("INSERT INTO sedes (id, id_empresa, nombre_sede, estado, gerente_nombre, gerente_email, pref_not_cobro) VALUES (9953, 1, 'QA Sede WABA Dual', 'ACTIVO', 'Gerente QA WABA', 'gerente.waba9953@starfi.com', 'EMAIL')");
+        $con->query("INSERT INTO lineas_whatsapp (id_sede, descripcion, numero_telefono, meta_app_id, id_negocio, meta_token, estado) VALUES (9953, 'Línea QA 9953', '584140009953', 'app_9953', 'waba_qa_9953', 'temp_token', 'ACTIVO')");
+        $lWabaQa = (int)$con->insert_id;
+        $con->query("INSERT INTO clientes_contactos (id_empresa, id_sede, numero_whatsapp, nombre, fecha_registro) VALUES (1, 9953, '584129995300', 'Cliente QA Facturación', NOW())");
+        $cliWabaQa = (int)$con->insert_id;
+        $con->query("INSERT INTO conversaciones (id_linea, id_cliente, estado, fecha_inicio) VALUES ($lWabaQa, $cliWabaQa, 'ATENDIENDO', NOW())");
+        $convWabaQa = (int)$con->insert_id;
+
+        // 1. Subtarea 1 & 2: Cierre Periódico Programado (MENSUAL y QUINCENAL) + Corte por Umbral + fecha_vencimiento + avisos
+        $winMensual = WabaBillingGuardService::computeClosedPeriodicWindows(['ciclo_corte' => 'MENSUAL', 'dia_corte' => 1], '2026-10-02');
+        $winQuincenal = WabaBillingGuardService::computeClosedPeriodicWindows(['ciclo_corte' => 'QUINCENAL', 'dia_corte' => 1], '2026-10-16');
+        qa_check("[OT1-01a] computeClosedPeriodicWindows() calcula con exactitud ventanas MENSUAL (2026-09-01..2026-09-30) y QUINCENAL (01..15 y 16..fin)",
+            count($winMensual) === 1 &&
+            ($winMensual[0]['desde'] ?? '') === '2026-09-01' &&
+            ($winMensual[0]['hasta'] ?? '') === '2026-09-30' &&
+            count($winQuincenal) === 2 &&
+            ($winQuincenal[1]['desde'] ?? '') === '2026-10-01' &&
+            ($winQuincenal[1]['hasta'] ?? '') === '2026-10-15'
+        );
+
+        // Configurar tarifa QUINCENAL + umbral $1.00 USD + 5 días de gracia + aviso previo 3 días para Sede 9953
+        $con->query("INSERT INTO waba_tarifas_sede (id_sede, tipo_tarifa, valor, limite_facturacion, ciclo_corte, dia_corte, dias_gracia, dias_aviso_previo, bloqueo_mora_activo) VALUES (9953, 'PORCENTAJE', 10.0000, 1.00, 'QUINCENAL', 1, 5, 3, 1)");
+
+        // Insertar consumo pagado en 1ra quincena de octubre (2026-10-05) Y un mensaje FALLIDO por Error 131042 (no debe cobrarse)
+        $con->query("INSERT INTO mensajes_y_eventos (id_conversacion, id_mensaje_meta, tipo, origen, contenido, estado_envio, categoria_meta, es_pagado, costo_meta_estimado, timestamp) VALUES ($convWabaQa, 'wamid.qa_oct_ok_1', 'TEXTO', 'API_TRANSACCIONAL', 'Promo 1', 'ENTREGADO', 'MARKETING', 1, 0.5000, '2026-10-05 10:00:00')");
+        $con->query("INSERT INTO mensajes_y_eventos (id_conversacion, id_mensaje_meta, tipo, origen, contenido, estado_envio, error_detalle, categoria_meta, es_pagado, costo_meta_estimado, timestamp) VALUES ($convWabaQa, 'wamid.qa_oct_fail_131042', 'TEXTO', 'API_TRANSACCIONAL', 'Promo Rechazada 131042', 'FALLIDO', 'Business eligibility payment issue (131042)', 'MARKETING', 0, 0.0000, '2026-10-05 10:05:00')");
+
+        // También insertar consumo acumulado el 2026-10-16 ($1.20 base >= umbral $1.00) para probar el corte anticipado por UMBRAL al día siguiente (2026-10-17)
+        $con->query("INSERT INTO mensajes_y_eventos (id_conversacion, id_mensaje_meta, tipo, origen, contenido, estado_envio, categoria_meta, es_pagado, costo_meta_estimado, timestamp) VALUES ($convWabaQa, 'wamid.qa_oct_umbral_1', 'TEXTO', 'API_TRANSACCIONAL', 'Lote Umbral', 'LEIDO', 'MARKETING', 1, 1.2000, '2026-10-16 14:00:00')");
+
+        $colaBefore = (int)($con->query("SELECT COUNT(*) AS c FROM cola_correos WHERE destinatario_email = 'gerente.waba9953@starfi.com'")->fetch_assoc()['c'] ?? 0);
+        $cycleRun1 = starfi_run_waba_billing_cycle($con, '2026-10-17', 9953, false);
+        $colaAfterEmit = (int)($con->query("SELECT COUNT(*) AS c FROM cola_correos WHERE destinatario_email = 'gerente.waba9953@starfi.com'")->fetch_assoc()['c'] ?? 0);
+
+        $ordenes9953 = [];
+        $resOrd9953 = $con->query("SELECT * FROM waba_ordenes_cobro WHERE id_sede = 9953 ORDER BY id ASC");
+        while ($resOrd9953 && ($ro = $resOrd9953->fetch_assoc())) {
+            $ordenes9953[] = $ro;
+        }
+
+        qa_check("[OT1-01b] cron_waba_billing.php ejecuta Ciclo Dual en Sede 9953: emite orden QUINCENAL (0.50 + 10% = $0.55, excluyendo FALLIDO) + orden anticipada por UMBRAL ($1.32)",
+            intval($cycleRun1['ordenes_periodicas'] ?? 0) === 1 &&
+            intval($cycleRun1['ordenes_umbral'] ?? 0) === 1 &&
+            count($ordenes9953) === 2 &&
+            ($ordenes9953[0]['tipo_corte'] ?? '') === 'QUINCENAL' &&
+            abs(floatval($ordenes9953[0]['monto_total'] ?? 0) - 0.55) < 0.01 &&
+            ($ordenes9953[1]['tipo_corte'] ?? '') === 'UMBRAL' &&
+            abs(floatval($ordenes9953[1]['monto_total'] ?? 0) - 1.32) < 0.01
+        );
+
+        // Ejecutar el cron en fecha 2026-10-20 (2 días antes del vencimiento 2026-10-22, dentro de dias_aviso_previo = 3)
+        $cycleRunPreDue = starfi_run_waba_billing_cycle($con, '2026-10-20', 9953, false);
+        $ordenesPostAviso = $con->query("SELECT aviso_por_vencer_enviado, fecha_vencimiento FROM waba_ordenes_cobro WHERE id_sede = 9953 ORDER BY id ASC")->fetch_all(MYSQLI_ASSOC);
+        $colaAfterPreDue = (int)($con->query("SELECT COUNT(*) AS c FROM cola_correos WHERE destinatario_email = 'gerente.waba9953@starfi.com'")->fetch_assoc()['c'] ?? 0);
+
+        qa_check("[OT1-02] Cálculo automático de fecha_vencimiento (2026-10-17 + 5d = 2026-10-22) y avisos automáticos al emitir y antes de vencer (aviso_por_vencer_enviado = 1)",
+            substr((string)($ordenes9953[0]['fecha_vencimiento'] ?? ''), 0, 10) === '2026-10-22' &&
+            substr((string)($ordenes9953[1]['fecha_vencimiento'] ?? ''), 0, 10) === '2026-10-22' &&
+            ($colaAfterEmit >= $colaBefore + 2) &&
+            intval($cycleRunPreDue['avisos_por_vencer'] ?? 0) === 2 &&
+            intval($ordenesPostAviso[0]['aviso_por_vencer_enviado'] ?? 0) === 1 &&
+            ($colaAfterPreDue >= $colaAfterEmit + 2)
+        );
+
+        // 2. Subtareas 3 y 4: Intercepción de Error Meta 131042, costo_usd = 0.0000, pausa automática PAUSADA_FALLO_PAGO y alerta crítica MASTER + Sede
+        $con->query("INSERT INTO campanas_difusion (id_sede, id_usuario, aprobado_por, nombre_campana, template_name, costo_unitario_usd, total_destinatarios, pendientes, piloto_automatico, estado) VALUES (9953, 1, 1, 'Campaña QA Escudo 131042', 'starfi_difusion_directa', 0.0770, 2, 2, 1, 'APROBADA_EN_PROCESO')");
+        $idCamp131042 = (int)$con->insert_id;
+        $con->query("INSERT INTO campanas_difusion_destinatarios (id_campana, id_sede, nombre, telefono, estado_envio, costo_usd) VALUES ($idCamp131042, 9953, 'Dest Fallido 131042', '584140001111', 'FALLIDO', 0.0770), ($idCamp131042, 9953, 'Dest En Cola', '584140002222', 'PROCESANDO', 0.0770)");
+
+        $det131042 = WabaBillingGuardService::isMetaPaymentError(131042, 'Business eligibility payment issue');
+        $detSubMsg = WabaBillingGuardService::isMetaPaymentError(0, '', ['errors' => [['code' => 131042, 'title' => 'Business eligibility payment issue']]]);
+        $shieldRes = WabaBillingGuardService::handleMetaPaymentFailure($con, 9953, $idCamp131042, 'webhook', 'Error Meta 131042: Business eligibility payment issue', 1, false);
+
+        $campAfter131042 = $con->query("SELECT estado FROM campanas_difusion WHERE id = $idCamp131042")->fetch_assoc();
+        $destsAfter131042 = $con->query("SELECT estado_envio, costo_usd FROM campanas_difusion_destinatarios WHERE id_campana = $idCamp131042 ORDER BY id ASC")->fetch_all(MYSQLI_ASSOC);
+        $alertasTopbar131042 = (int)($con->query("SELECT COUNT(*) AS c FROM tareas_agenda_comercial WHERE id_sede = 9953 AND prioridad = 'URGENTE' AND titulo LIKE '%131042%'")->fetch_assoc()['c'] ?? 0);
+        $whFullSrc = (string)file_get_contents($root . '/webhook.php');
+        $cronAutoSrc = (string)file_get_contents($root . '/cron_campanas_autopilot.php');
+
+        qa_check("[OT1-03] Detección de Error 131042 en webhook.php y despachadores forzando costo_usd = 0.0000 y costo_meta_estimado = 0.0000 en rechazados",
+            $det131042 === true &&
+            $detSubMsg === true &&
+            floatval($destsAfter131042[0]['costo_usd'] ?? -1) === 0.0 &&
+            floatval($destsAfter131042[1]['costo_usd'] ?? -1) === 0.0 &&
+            ($destsAfter131042[1]['estado_envio'] ?? '') === 'PENDIENTE' &&
+            strpos($whFullSrc, 'WabaBillingGuardService::isMetaPaymentError') !== false &&
+            strpos($cronAutoSrc, 'WabaBillingGuardService::isMetaPaymentError') !== false &&
+            strpos($campBackSrc, 'META_PAYMENT_ISSUE_131042') !== false
+        );
+
+        qa_check("[OT1-04] handleMetaPaymentFailure() pausa automáticamente colas activas (PAUSADA_FALLO_PAGO) y emite alerta crítica inmediata a MASTER y Sede",
+            !empty($shieldRes['ok']) &&
+            intval($shieldRes['paused_campaigns'] ?? 0) >= 1 &&
+            ($campAfter131042['estado'] ?? '') === 'PAUSADA_FALLO_PAGO' &&
+            $alertasTopbar131042 >= 1
+        );
+
+        // 3. Subtarea 5: Bloqueo preventivo configurable por mora (SUSPENDIDA_POR_MORA) y reactivación automática al conciliar pago
+        // Reponer campaña activa para verificar suspensión por mora cuando la fecha supera el vencimiento (2026-10-25 > 2026-10-22)
+        $con->query("UPDATE campanas_difusion SET estado = 'PILOTO_AUTOMATICO' WHERE id = $idCamp131042");
+        $moraLock = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, 9953, '2026-10-25');
+        $sedeMoraRow = $con->query("SELECT estado_facturacion_waba FROM sedes WHERE id = 9953")->fetch_assoc();
+        $campMoraRow = $con->query("SELECT estado FROM campanas_difusion WHERE id = $idCamp131042")->fetch_assoc();
+
+        // Probar flag configurable bloqueo_mora_activo = 0 -> permite envío; = 1 -> vuelve a bloquear
+        $con->query("UPDATE waba_tarifas_sede SET bloqueo_mora_activo = 0 WHERE id_sede = 9953");
+        $moraBypass = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, 9953, '2026-10-25');
+        $con->query("UPDATE waba_tarifas_sede SET bloqueo_mora_activo = 1 WHERE id_sede = 9953");
+        $moraRelock = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, 9953, '2026-10-25');
+
+        // Conciliar y aprobar el pago de las 2 órdenes vencidas -> debe reactivar automáticamente la sede a AL_DIA
+        $idOrdQ1 = intval($ordenes9953[0]['id']);
+        $idOrdQ2 = intval($ordenes9953[1]['id']);
+        // Ajustar fechas de vencimiento a pasado real respecto a CURDATE() para que starfi_verify_waba_payment evalúe en tiempo real
+        $con->query("UPDATE waba_ordenes_cobro SET fecha_vencimiento = '2020-01-10' WHERE id IN ($idOrdQ1, $idOrdQ2)");
+        WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, 9953, 1);
+
+        starfi_report_waba_payment($con, $idOrdQ1, ['metodo_pago' => 'Zelle', 'referencia_pago' => 'QA-MORA-Z1', 'fecha_pago' => date('Y-m-d')], null, 1, false, 9953);
+        $verQ1 = starfi_verify_waba_payment($con, $idOrdQ1, 'APROBAR', 'Conciliado QA 1', 1);
+        // Aún queda 1 orden vencida ($idOrdQ2), debe seguir SUSPENDIDA_POR_MORA
+        $stillMora = ($verQ1['estado_sede_mora'] ?? '') === 'SUSPENDIDA_POR_MORA';
+
+        starfi_report_waba_payment($con, $idOrdQ2, ['metodo_pago' => 'Zelle', 'referencia_pago' => 'QA-MORA-Z2', 'fecha_pago' => date('Y-m-d')], null, 1, false, 9953);
+        $verQ2 = starfi_verify_waba_payment($con, $idOrdQ2, 'APROBAR', 'Conciliado QA 2', 1);
+
+        $sedeReactivadaRow = $con->query("SELECT estado_facturacion_waba, motivo_suspension_waba FROM sedes WHERE id = 9953")->fetch_assoc();
+        $campReactivadaRow = $con->query("SELECT estado FROM campanas_difusion WHERE id = $idCamp131042")->fetch_assoc();
+        $dispatchAfterPay  = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, 9953);
+
+        qa_check("[OT1-05] Bloqueo preventivo configurable SUSPENDIDA_POR_MORA ante órdenes vencidas impagas y reactivación automática a AL_DIA al conciliar pago",
+            $moraLock['allowed'] === false &&
+            ($moraLock['code'] ?? '') === 'SUSPENDIDA_POR_MORA' &&
+            ($sedeMoraRow['estado_facturacion_waba'] ?? '') === 'SUSPENDIDA_POR_MORA' &&
+            ($campMoraRow['estado'] ?? '') === 'SUSPENDIDA_POR_MORA' &&
+            $moraBypass['allowed'] === true &&
+            $moraRelock['allowed'] === false &&
+            $stillMora === true &&
+            !empty($verQ2['sede_reactivada']) &&
+            ($sedeReactivadaRow['estado_facturacion_waba'] ?? '') === 'AL_DIA' &&
+            $sedeReactivadaRow['motivo_suspension_waba'] === null &&
+            ($campReactivadaRow['estado'] ?? '') === 'PILOTO_AUTOMATICO' &&
+            $dispatchAfterPay['allowed'] === true
+        );
+
         // ROLLBACK OBLIGATORIO (0 residuos en base de datos)
         $con->rollback();
         starfi_tx_set_active($con, false);
 
-        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952)")->fetch_assoc();
+        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952, 9953)")->fetch_assoc();
         qa_check("ROLLBACK transaccional verificado (0 filas de prueba persistidas en BD)", intval($chkClean['c']) === 0);
     } catch (Throwable $e) {
         @$con->rollback();

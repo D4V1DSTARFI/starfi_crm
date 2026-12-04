@@ -73,6 +73,7 @@ if ($hubMode === 'subscribe' || isset($_GET['hub_verify_token'])) {
 }
 
 require_once __DIR__ . '/core/audit.php';
+require_once __DIR__ . '/core/services/WabaBillingGuardService.php';
 
 /**
  * Cierra inmediatamente la entrega HTTP 200 OK hacia Meta para cumplir el SLA (< 300ms)
@@ -292,6 +293,7 @@ if (!defined('WEBHOOK_NO_EXECUTE')) {
     // GESTIÓN DE ESTADOS (Doble check: enviado, entregado, leído, fallido)
     if (!empty($value['statuses']) && is_array($value['statuses'])) {
         $campanas_por_recalcular = [];
+        $fallos_pago_meta_por_sede = [];
         foreach ($value['statuses'] as $status_obj) {
             $estado = $status_obj['status'] ?? '';
             $id_mensaje_meta_status = trim((string)($status_obj['id'] ?? ''));
@@ -319,11 +321,16 @@ if (!defined('WEBHOOK_NO_EXECUTE')) {
             $conv_id_meta = isset($status_obj['conversation']['id']) ? (string)$status_obj['conversation']['id'] : null;
 
             $error_detalle_meta = null;
+            $es_fallo_pago_meta = false;
+            if ($estado === 'failed') {
+                $is_billable = 0;
+            }
             if ($estado === 'failed' && isset($status_obj['errors'][0])) {
                 $err = $status_obj['errors'][0];
                 $err_code = $err['code'] ?? '';
                 $err_title = $err['title'] ?? '';
                 $err_data = $err['error_data']['details'] ?? ($err['message'] ?? '');
+                $es_fallo_pago_meta = WabaBillingGuardService::isMetaPaymentError($err_code, $err_title . ' ' . $err_data, $status_obj);
 
                 if ($err_code == 131047) {
                     $error_detalle_meta = 'Ventana de 24 horas excedida (Error Meta 131047). El cliente debe enviar un mensaje primero o enviar una plantilla aprobada.';
@@ -331,8 +338,8 @@ if (!defined('WEBHOOK_NO_EXECUTE')) {
                     $error_detalle_meta = 'Mensaje no entregable (Error Meta 131026). El número de teléfono no posee WhatsApp activo o fue rechazado.';
                 } elseif ($err_code == 131049) {
                     $error_detalle_meta = 'Límite de frecuencia de Marketing (Error Meta 131049): este número ya recibió varios mensajes promocionales hoy sin responder. Si el cliente envía un mensaje (ej. \'Hola\') al número de la sede, Meta desbloquea la entrega de inmediato.';
-                } elseif ($err_code == 131042) {
-                    $error_detalle_meta = 'Problema de método de pago en Meta (Error 131042): la cuenta WABA de esta sede tiene un saldo o pago pendiente en Meta Billing Hub.';
+                } elseif ($es_fallo_pago_meta) {
+                    $error_detalle_meta = 'Problema de método de pago en Meta (Error 131042): la cuenta WABA de esta sede tiene un saldo o pago pendiente en Meta Billing Hub. Costo fijado en $0.0000 USD.';
                 } elseif ($err_code == 130472) {
                     $error_detalle_meta = 'Restricción de Meta (Error 130472). El número forma parte de un entorno de pruebas o experimento.';
                 } else {
@@ -374,7 +381,12 @@ if (!defined('WEBHOOK_NO_EXECUTE')) {
                     $bind_vals[] = $conv_id_meta;
                 }
 
-                if ($is_billable === 1 || ($is_billable === null && $pricing_cat !== null)) {
+                if ($estado_sql === 'FALLIDO' || $is_billable === 0) {
+                    $costo_cero = 0.0000;
+                    $set_clauses[] = 'costo_meta_estimado = ?';
+                    $bind_types .= 'd';
+                    $bind_vals[] = $costo_cero;
+                } elseif ($is_billable === 1 || ($is_billable === null && $pricing_cat !== null)) {
                     $cat_check = $pricing_cat ?? 'MARKETING';
                     $costo_estimado = 0.0700;
                     if ($cat_check === 'UTILITY' || $cat_check === 'AUTHENTICATION') {
@@ -385,11 +397,6 @@ if (!defined('WEBHOOK_NO_EXECUTE')) {
                     $set_clauses[] = 'costo_meta_estimado = ?';
                     $bind_types .= 'd';
                     $bind_vals[] = $costo_estimado;
-                } elseif ($is_billable === 0) {
-                    $costo_cero = 0.0000;
-                    $set_clauses[] = 'costo_meta_estimado = ?';
-                    $bind_types .= 'd';
-                    $bind_vals[] = $costo_cero;
                 }
 
                 $bind_types .= 's';
@@ -408,7 +415,7 @@ if (!defined('WEBHOOK_NO_EXECUTE')) {
                 // ====== ECOSISTEMA DE CAMPAÑAS DE DIFUSIÓN: ACTUALIZAR ENTREGADOS, LEÍDOS Y FALLIDOS ======
                 $row_dest = null;
                 $stmt_dest_sel = $con->prepare(
-                    'SELECT d.id, d.id_campana, d.estado_envio, d.respondido, c.costo_unitario_usd
+                    'SELECT d.id, d.id_campana, d.id_sede AS id_sede_dest, d.estado_envio, d.respondido, c.costo_unitario_usd, c.id_sede AS id_sede_camp
                      FROM campanas_difusion_destinatarios d
                      LEFT JOIN campanas_difusion c ON c.id = d.id_campana
                      WHERE d.id_mensaje_meta = ?
@@ -477,10 +484,69 @@ if (!defined('WEBHOOK_NO_EXECUTE')) {
                         }
                     }
                 }
+
+                // Escudo Financiero Meta (Error 131042): pausar colas activas y alertar a MASTER y Sede
+                if ($es_fallo_pago_meta) {
+                    $id_sede_err = 0;
+                    $id_camp_err = 0;
+                    if ($row_dest) {
+                        $id_camp_err = intval($row_dest['id_campana'] ?? 0);
+                        $id_sede_err = intval($row_dest['id_sede_camp'] ?? 0) ?: intval($row_dest['id_sede_dest'] ?? 0);
+                    }
+                    if ($id_sede_err <= 0 && !empty($value['metadata']['phone_number_id'])) {
+                        $phone_meta_id = trim((string)$value['metadata']['phone_number_id']);
+                        $stmtSedePh = $con->prepare('SELECT id_sede FROM lineas_whatsapp WHERE meta_app_id = ? LIMIT 1');
+                        if ($stmtSedePh) {
+                            $stmtSedePh->bind_param('s', $phone_meta_id);
+                            if (@$stmtSedePh->execute()) {
+                                $rSp = $stmtSedePh->get_result();
+                                if ($rSp && ($rowSp = $rSp->fetch_assoc())) {
+                                    $id_sede_err = intval($rowSp['id_sede']);
+                                }
+                            }
+                            $stmtSedePh->close();
+                        }
+                    }
+                    if ($id_sede_err <= 0 && $id_mensaje_meta_status !== '') {
+                        $stmtSedeMsg = $con->prepare(
+                            'SELECT l.id_sede
+                             FROM mensajes_y_eventos m
+                             INNER JOIN conversaciones cv ON cv.id = m.id_conversacion
+                             INNER JOIN lineas_whatsapp l ON l.id = cv.id_linea
+                             WHERE m.id_mensaje_meta = ?
+                             LIMIT 1'
+                        );
+                        if ($stmtSedeMsg) {
+                            $stmtSedeMsg->bind_param('s', $id_mensaje_meta_status);
+                            if (@$stmtSedeMsg->execute()) {
+                                $rSm = $stmtSedeMsg->get_result();
+                                if ($rSm && ($rowSm = $rSm->fetch_assoc())) {
+                                    $id_sede_err = intval($rowSm['id_sede']);
+                                }
+                            }
+                            $stmtSedeMsg->close();
+                        }
+                    }
+                    if ($id_sede_err > 0) {
+                        $fallos_pago_meta_por_sede[$id_sede_err] = [
+                            'id_camp' => $id_camp_err,
+                            'detalle' => (string)($error_detalle_meta ?? 'Business eligibility payment issue (131042)'),
+                        ];
+                    }
+                }
             }
         }
         foreach (array_keys($campanas_por_recalcular) as $cid_recalc) {
             recalcular_embudo_campana_webhook($con, $cid_recalc);
+        }
+        foreach ($fallos_pago_meta_por_sede as $sid_meta_err => $meta_err_info) {
+            WabaBillingGuardService::handleMetaPaymentFailure(
+                $con,
+                intval($sid_meta_err),
+                intval($meta_err_info['id_camp'] ?? 0),
+                'webhook',
+                (string)($meta_err_info['detalle'] ?? '')
+            );
         }
         if (!isset($value['messages'][0])) {
             http_response_code(200);

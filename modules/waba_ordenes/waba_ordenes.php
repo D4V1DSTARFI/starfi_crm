@@ -116,7 +116,12 @@ if ($con) {
                                 <?= $es_master ? 'Control de facturación, conciliación de pagos y auditoría financiera por sede.' : 'Consulta de estados de cuenta, desglose de consumo y reporte de pagos.' ?>
                             </small>
                         </div>
-                        <div class="d-flex gap-2">
+                        <div class="d-flex gap-2 flex-wrap">
+                            <?php if ($es_master): ?>
+                            <button type="button" class="btn btn-dark shadow-sm" data-bs-toggle="modal" data-bs-target="#modalConfigCicloMora">
+                                <i class="fas fa-sliders me-1"></i> Ciclos, Vencimiento y Mora
+                            </button>
+                            <?php endif; ?>
                             <?php if (hasPermission('whatsapp_analytics')): ?>
                             <a href="../whatsapp_analytics/whatsapp_analytics.php" class="btn btn-primary shadow-sm">
                                 <i class="fas fa-chart-line me-1"></i> Estadísticas WABA
@@ -127,6 +132,9 @@ if ($con) {
                             </a>
                         </div>
                     </div>
+
+                    <!-- Alerta Dinámica de Bloqueo Preventivo por Mora (SUSPENDIDA_POR_MORA) -->
+                    <div id="bannerSedesMoraWaba" class="alert alert-danger border-danger shadow-sm mb-4 d-none" role="alert"></div>
 
                     <!-- Tarjetas KPI Financieras -->
                     <div class="row g-3 mb-4">
@@ -222,11 +230,11 @@ if ($con) {
                                 </div>
                                 <div class="col-md-2">
                                     <label for="filter_fecha_desde" class="form-label mb-1 fw-semibold small text-secondary">Fecha Desde</label>
-                                    <input type="date" id="filter_fecha_desde" class="form-control">
+                                    <input type="date" id="filter_fecha_desde" class="form-control" autocomplete="off">
                                 </div>
                                 <div class="col-md-2">
                                     <label for="filter_fecha_hasta" class="form-label mb-1 fw-semibold small text-secondary">Fecha Hasta</label>
-                                    <input type="date" id="filter_fecha_hasta" class="form-control">
+                                    <input type="date" id="filter_fecha_hasta" class="form-control" autocomplete="off">
                                 </div>
                                 <div class="col-md-3 d-flex gap-2">
                                     <button type="submit" id="btnFiltrar" class="btn btn-primary w-100 fw-semibold"><i class="fas fa-search me-1"></i>Buscar</button>
@@ -246,6 +254,7 @@ if ($con) {
                                             <th># Orden</th>
                                             <th>Sede / Sucursal</th>
                                             <th>Periodo</th>
+                                            <th>Vencimiento</th>
                                             <th>Mensajes</th>
                                             <?php if ($es_master): ?>
                                                 <th>Costo Base Meta</th>

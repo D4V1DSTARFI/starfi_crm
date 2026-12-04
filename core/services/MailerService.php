@@ -15,32 +15,34 @@ class MailerService {
 
     public function __construct($db_connection) {
         $this->db_core = $db_connection;
-        // Auto-instalar tablas si no existen (útil para producción)
-        $this->db_core->query("CREATE TABLE IF NOT EXISTS configuracion_correo (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            smtp_host VARCHAR(255),
-            smtp_port INT DEFAULT 587,
-            smtp_user VARCHAR(255),
-            smtp_pass VARCHAR(255),
-            smtp_secure VARCHAR(50) DEFAULT 'tls',
-            remitente_nombre VARCHAR(255),
-            remitente_email VARCHAR(255) DEFAULT NULL,
-            activo TINYINT(1) DEFAULT 0
-        )");
+        if (!function_exists('starfi_tx_is_active') || !starfi_tx_is_active($this->db_core)) {
+            // Auto-instalar tablas si no existen (útil para producción; omitido en transacciones activas para no causar commit implícito)
+            $this->db_core->query("CREATE TABLE IF NOT EXISTS configuracion_correo (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                smtp_host VARCHAR(255),
+                smtp_port INT DEFAULT 587,
+                smtp_user VARCHAR(255),
+                smtp_pass VARCHAR(255),
+                smtp_secure VARCHAR(50) DEFAULT 'tls',
+                remitente_nombre VARCHAR(255),
+                remitente_email VARCHAR(255) DEFAULT NULL,
+                activo TINYINT(1) DEFAULT 0
+            )");
 
-        $this->db_core->query("CREATE TABLE IF NOT EXISTS cola_correos (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            destinatario_email VARCHAR(255) NOT NULL,
-            destinatario_nombre VARCHAR(255) NOT NULL,
-            asunto VARCHAR(255) NOT NULL,
-            cuerpo_html TEXT NOT NULL,
-            adjunto_ruta VARCHAR(500) DEFAULT NULL,
-            estado ENUM('Pendiente', 'Enviado', 'Error') DEFAULT 'Pendiente',
-            intentos INT DEFAULT 0,
-            error_mensaje TEXT DEFAULT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            sent_at TIMESTAMP NULL DEFAULT NULL
-        )");
+            $this->db_core->query("CREATE TABLE IF NOT EXISTS cola_correos (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                destinatario_email VARCHAR(255) NOT NULL,
+                destinatario_nombre VARCHAR(255) NOT NULL,
+                asunto VARCHAR(255) NOT NULL,
+                cuerpo_html TEXT NOT NULL,
+                adjunto_ruta VARCHAR(500) DEFAULT NULL,
+                estado ENUM('Pendiente', 'Enviado', 'Error') DEFAULT 'Pendiente',
+                intentos INT DEFAULT 0,
+                error_mensaje TEXT DEFAULT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                sent_at TIMESTAMP NULL DEFAULT NULL
+            )");
+        }
     }
 
     /**

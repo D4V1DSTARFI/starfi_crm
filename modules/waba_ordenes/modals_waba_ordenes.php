@@ -133,27 +133,27 @@
 
                         <div class="col-md-6" id="wrapReferencia">
                             <label class="form-label fw-semibold small" id="lblPagoReferencia" for="pago_referencia">Referencia / TxID <span class="text-danger">*</span></label>
-                            <input type="text" name="referencia_pago" id="pago_referencia" class="form-control" placeholder="Ej: 984512369 / TxID">
+                            <input type="text" name="referencia_pago" id="pago_referencia" class="form-control" placeholder="Ej: 984512369 / TxID" autocomplete="off">
                         </div>
 
                         <div class="col-md-6" id="wrapTitular" style="display: none;">
                             <label class="form-label fw-semibold small" id="lblPagoTitular" for="pago_titular_emisor">Titular / Cuenta Emisora <span class="text-danger">*</span></label>
-                            <input type="text" name="titular_emisor" id="pago_titular_emisor" class="form-control" placeholder="Nombre del titular o correo">
+                            <input type="text" name="titular_emisor" id="pago_titular_emisor" class="form-control" placeholder="Nombre del titular o correo" autocomplete="off">
                         </div>
 
                         <div class="col-md-6" id="wrapTelefonoEmisor" style="display: none;">
                             <label class="form-label fw-semibold small" id="lblPagoTelefono" for="pago_telefono_emisor">Teléfono y Cédula/RIF Emisor <span class="text-danger">*</span></label>
-                            <input type="text" name="telefono_emisor" id="pago_telefono_emisor" class="form-control" placeholder="Ej: 0414-1234567 / V-12345678">
+                            <input type="text" name="telefono_emisor" id="pago_telefono_emisor" class="form-control" placeholder="Ej: 0414-1234567 / V-12345678" autocomplete="off">
                         </div>
 
                         <div class="col-md-6" id="wrapMontoBs" style="display: none;">
                             <label class="form-label fw-semibold small" id="lblPagoMontoBs" for="pago_monto_bs">Monto Pagado en Bs. <span class="text-muted fw-normal">(Opcional)</span></label>
-                            <input type="text" name="monto_bs" id="pago_monto_bs" class="form-control" placeholder="Ej: 1.450,00 Bs">
+                            <input type="text" name="monto_bs" id="pago_monto_bs" class="form-control" placeholder="Ej: 1.450,00 Bs" autocomplete="off">
                         </div>
 
                         <div class="col-md-6" id="wrapFechaPago">
                             <label class="form-label fw-semibold small" for="pago_fecha">Fecha del Pago <span class="text-danger">*</span></label>
-                            <input type="date" name="fecha_pago" id="pago_fecha" class="form-control" value="<?= htmlspecialchars(date('Y-m-d'), ENT_QUOTES, 'UTF-8') ?>" required>
+                            <input type="date" name="fecha_pago" id="pago_fecha" class="form-control" autocomplete="off" value="<?= htmlspecialchars(date('Y-m-d'), ENT_QUOTES, 'UTF-8') ?>" required>
                         </div>
 
                         <?php if (!empty($es_master)): ?>
@@ -174,7 +174,7 @@
 
                         <div class="col-12">
                             <label class="form-label fw-semibold small" for="pago_notas">Notas / Observaciones Adicionales</label>
-                            <textarea name="notas_pago" id="pago_notas" class="form-control" rows="2" placeholder="Comentarios adicionales sobre el pago..."></textarea>
+                            <textarea name="notas_pago" id="pago_notas" class="form-control" rows="2" placeholder="Comentarios adicionales sobre el pago..." autocomplete="off"></textarea>
                         </div>
                     </div>
                 </div>
@@ -219,7 +219,7 @@
                             <form id="formVerificarPagoMaster" class="mt-3 pt-3 border-top" autocomplete="off">
                                 <div id="masterVerifyPanel">
                                     <label class="form-label small fw-bold text-dark" for="txtNotaVerificacion">Control de Auditoría MASTER:</label>
-                                    <textarea id="txtNotaVerificacion" class="form-control form-control-sm mb-2" rows="2" placeholder="Ej: Fondos confirmados en cuenta Binance / Zelle..."></textarea>
+                                    <textarea id="txtNotaVerificacion" class="form-control form-control-sm mb-2" rows="2" placeholder="Ej: Fondos confirmados en cuenta Binance / Zelle..." autocomplete="off"></textarea>
                                     <div class="d-grid gap-2">
                                         <button type="button" class="btn btn-success btn-sm fw-bold" id="btnAprobarPagoMaster">
                                             <i class="fas fa-check-double me-1"></i> Confirmar Ingreso y Marcar PAGADO
@@ -253,3 +253,123 @@
         </div>
     </div>
 </div>
+
+<?php if (!empty($es_master)): ?>
+<!-- Modal Configuración de Ciclo Periódico, Vencimiento y Mora por Sede (#modalConfigCicloMora) -->
+<div class="modal fade" id="modalConfigCicloMora" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <form id="formConfigCicloMora" autocomplete="off">
+                <div class="modal-header bg-dark text-white">
+                    <h5 class="modal-title fw-bold">
+                        <i class="fas fa-sliders me-2"></i>Ciclo Automático Dual, Vencimiento y Mora por Sede
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-bold small" for="selCicloMoraSede">Seleccione Sucursal a Configurar:</label>
+                        <select id="selCicloMoraSede" class="form-select">
+                            <option value="">-- Seleccione una sede --</option>
+                            <?php foreach ($sedes as $s): ?>
+                                <option value="<?= intval($s['id']) ?>"><?= htmlspecialchars((string)$s['nombre_sede'], ENT_QUOTES, 'UTF-8') ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div id="panelCamposCicloMora" style="display:none;">
+                        <div id="badgeEstadoMoraModal" class="mb-3"></div>
+
+                        <h6 class="border-bottom pb-2 mb-3 text-primary fw-bold">1. Ciclo Automático Dual y Tarifa</h6>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold" for="ordCfgCicloCorte">Ciclo de Cierre Programado</label>
+                                <select id="ordCfgCicloCorte" class="form-select">
+                                    <option value="MENSUAL">Mensual Automático</option>
+                                    <option value="QUINCENAL">Quincenal Automático (Días 1 y 16)</option>
+                                    <option value="SOLO_UMBRAL">Solo por Umbral USD</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold" for="ordCfgDiaCorte">Día de Corte Mensual (1–28)</label>
+                                <input type="number" id="ordCfgDiaCorte" class="form-control" min="1" max="28" value="1" autocomplete="off">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold" for="ordCfgLimiteFact">Corte Anticipado por Umbral ($)</label>
+                                <input type="number" id="ordCfgLimiteFact" class="form-control" step="0.01" min="0" value="0.00" autocomplete="off">
+                                <small class="text-muted" style="font-size:0.7rem;">0 = Sin corte por umbral</small>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold" for="ordCfgTipoTarifa">Esquema de Margen</label>
+                                <select id="ordCfgTipoTarifa" class="form-select">
+                                    <option value="PORCENTAJE">Porcentaje Sobre Costo (+%)</option>
+                                    <option value="FIJA">Tarifa Fija por Mensaje ($)</option>
+                                    <option value="PORCENTAJE_VOLUMEN">Porcentaje Dinámico por Volumen</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold" for="ordCfgValorTarifa">Valor del Margen</label>
+                                <input type="number" id="ordCfgValorTarifa" class="form-control" step="0.01" value="10.00" autocomplete="off">
+                            </div>
+                        </div>
+
+                        <h6 class="border-bottom pb-2 mb-3 text-primary fw-bold">2. Días de Gracia, Avisos Pre-Vencimiento y Mora</h6>
+                        <div class="row g-3 mb-3 align-items-center">
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold" for="ordCfgDiasGracia">Días de Gracia (Vencimiento)</label>
+                                <input type="number" id="ordCfgDiasGracia" class="form-control" min="0" max="90" value="5" autocomplete="off">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold" for="ordCfgDiasAviso">Aviso Previo al Vencimiento (Días)</label>
+                                <input type="number" id="ordCfgDiasAviso" class="form-control" min="1" max="30" value="2" autocomplete="off">
+                            </div>
+                            <div class="col-md-4">
+                                <div class="form-check form-switch mt-3 pt-1">
+                                    <input class="form-check-input" type="checkbox" id="ordCfgBloqueoMora" checked>
+                                    <label class="form-check-label small fw-bold text-danger" for="ordCfgBloqueoMora">
+                                        Bloquear por Mora (<code>SUSPENDIDA_POR_MORA</code>)
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <h6 class="border-bottom pb-2 mb-3 text-primary fw-bold">3. Destinatario de Avisos Automáticos (WhatsApp / Correo)</h6>
+                        <div class="row g-3 mb-2">
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold" for="ordCfgGerenteNom">Gerente / Responsable</label>
+                                <input type="text" id="ordCfgGerenteNom" class="form-control" autocomplete="off">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold" for="ordCfgGerenteTel">WhatsApp Notificación</label>
+                                <input type="text" id="ordCfgGerenteTel" class="form-control" placeholder="584141234567" autocomplete="off">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold" for="ordCfgGerenteMail">Correo Electrónico</label>
+                                <input type="email" id="ordCfgGerenteMail" class="form-control" autocomplete="off">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold" for="ordCfgPrefNotif">Canal Automático de Aviso</label>
+                                <select id="ordCfgPrefNotif" class="form-select">
+                                    <option value="AMBOS">WhatsApp y Correo Electrónico</option>
+                                    <option value="WHATSAPP">Solo WhatsApp</option>
+                                    <option value="EMAIL">Solo Correo Electrónico</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold" for="ordCfgNotas">Notas Internas</label>
+                                <input type="text" id="ordCfgNotas" class="form-control" placeholder="Acuerdo comercial de la sede..." autocomplete="off">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+                    <button type="submit" class="btn btn-primary fw-bold" id="btnGuardarCicloMora" style="display:none;">
+                        <i class="fas fa-save me-1"></i> Guardar Reglas de Facturación y Mora
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endif; ?>

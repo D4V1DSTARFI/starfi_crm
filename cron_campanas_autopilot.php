@@ -9,6 +9,7 @@ if (PHP_SAPI !== 'cli') {
 date_default_timezone_set('America/Caracas');
 require_once __DIR__ . '/core/auth.php';
 require_once __DIR__ . '/core/audit.php';
+require_once __DIR__ . '/core/services/WabaBillingGuardService.php';
 
 $con = getDbConnection();
 if (!($con instanceof mysqli)) {
@@ -312,7 +313,7 @@ $stmtCamps = $con->prepare(
        AND c.aprobado_por IS NOT NULL
        AND c.pendientes > 0
        AND IFNULL(c.hora_programada, \'00:00:00\') <= CURTIME()
-       AND c.estado NOT IN (\'PENDIENTE_APROBACION\', \'CANCELADA\', \'COMPLETADA\', \'TOPE_PRESUPUESTO\')
+       AND c.estado NOT IN (\'PENDIENTE_APROBACION\', \'CANCELADA\', \'COMPLETADA\', \'TOPE_PRESUPUESTO\', \'PAUSADA_FALLO_PAGO\', \'SUSPENDIDA_POR_MORA\')
        AND NOT EXISTS (
            SELECT 1 FROM campanas_difusion_destinatarios d_act
            WHERE d_act.id_campana = c.id
@@ -348,6 +349,14 @@ foreach ($campanas_pendientes as $camp) {
     $nombre_campana = (string)$camp['nombre_campana'];
 
     echo "Procesando Campaña #{$id_campana}: {$nombre_campana} (Sede ID: {$id_sede})...\n";
+
+    // Bloqueo preventivo configurable por mora (SUSPENDIDA_POR_MORA)
+    $moraCheck = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $id_sede);
+    if (!$moraCheck['allowed']) {
+        echo " - Omitida por bloqueo preventivo SUSPENDIDA_POR_MORA: {$moraCheck['message']}\n";
+        continue;
+    }
+    $pausada_fallo_pago_tanda = false;
 
     // Obtener configuración de flujo diario de la sede
     $lim_sede = 250;
@@ -876,11 +885,26 @@ foreach ($campanas_pendientes as $camp) {
                 $stmtNotifErr->close();
             }
 
-            $stmtUpdDestErr = $con->prepare('UPDATE campanas_difusion_destinatarios SET estado_envio = \'FALLIDO\', error_detalle = ?, fecha_envio = NOW() WHERE id = ?');
+            $stmtUpdDestErr = $con->prepare('UPDATE campanas_difusion_destinatarios SET estado_envio = \'FALLIDO\', costo_usd = 0.0000, error_detalle = ?, fecha_envio = NOW() WHERE id = ?');
             if ($stmtUpdDestErr) {
                 $stmtUpdDestErr->bind_param('si', $err_msg, $id_dest);
                 @$stmtUpdDestErr->execute();
                 $stmtUpdDestErr->close();
+            }
+
+            // Escudo Financiero Meta (Error 131042): pausar inmediatamente la cola y alertar a MASTER y Sede
+            if (WabaBillingGuardService::isMetaPaymentError(intval($resp_data['error']['code'] ?? 0), $err_msg, $resp_data)) {
+                $pausada_fallo_pago_tanda = true;
+                WabaBillingGuardService::handleMetaPaymentFailure(
+                    $con,
+                    $id_sede,
+                    $id_campana,
+                    'cron_campanas_autopilot',
+                    $err_msg,
+                    $id_usuario
+                );
+                echo " - [ALERTA CRÍTICA 131042] Fallo de pago en Meta Cloud API detectado. Cola pausada automáticamente (PAUSADA_FALLO_PAGO) y costo fijado en \$0.0000 USD.\n";
+                break;
             }
         }
 
@@ -902,7 +926,11 @@ foreach ($campanas_pendientes as $camp) {
         $stmtPend->close();
     }
 
-    $nuevo_est = ($pend > 0) ? 'PILOTO_AUTOMATICO' : 'COMPLETADA';
+    if ($pausada_fallo_pago_tanda) {
+        $nuevo_est = 'PAUSADA_FALLO_PAGO';
+    } else {
+        $nuevo_est = ($pend > 0) ? 'PILOTO_AUTOMATICO' : 'COMPLETADA';
+    }
     $stmtFinCamp = $con->prepare('UPDATE campanas_difusion SET estado = ?, fecha_fin = NOW() WHERE id = ?');
     if ($stmtFinCamp) {
         $stmtFinCamp->bind_param('si', $nuevo_est, $id_campana);

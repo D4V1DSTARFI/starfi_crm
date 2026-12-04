@@ -481,3 +481,53 @@ CREATE TABLE IF NOT EXISTS `cotizaciones_rapidas_items` (
     `subtotal_usd` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
     INDEX `idx_cotizacion` (`id_cotizacion`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =============================================================================
+-- OT DESGLOSADA 1/5: CICLO DUAL WABA, VENCIMIENTOS, ESCUDO 131042 Y MORA SEDE
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS `waba_tarifas_sede` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `id_sede` INT NOT NULL,
+    `tipo_tarifa` VARCHAR(40) NOT NULL DEFAULT 'PORCENTAJE',
+    `valor` DECIMAL(10,4) NOT NULL DEFAULT 10.0000,
+    `limite_facturacion` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `ciclo_corte` VARCHAR(20) NOT NULL DEFAULT 'MENSUAL',
+    `dia_corte` INT NOT NULL DEFAULT 1,
+    `dias_gracia` INT NOT NULL DEFAULT 5,
+    `dias_aviso_previo` INT NOT NULL DEFAULT 2,
+    `bloqueo_mora_activo` TINYINT(1) NOT NULL DEFAULT 1,
+    `notas_negociacion` TEXT DEFAULT NULL,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `idx_waba_tarifa_sede` (`id_sede`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `waba_ordenes_cobro` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `codigo_orden` VARCHAR(50) DEFAULT NULL,
+    `id_sede` INT NOT NULL,
+    `fecha_desde` DATE NOT NULL,
+    `fecha_hasta` DATE NOT NULL,
+    `fecha_emision` DATE DEFAULT NULL,
+    `fecha_vencimiento` DATE DEFAULT NULL,
+    `tipo_corte` VARCHAR(30) DEFAULT 'MANUAL',
+    `mensajes_totales` INT NOT NULL DEFAULT 0,
+    `costo_meta` DECIMAL(12,4) NOT NULL DEFAULT 0.0000,
+    `margen_ganancia` DECIMAL(12,4) NOT NULL DEFAULT 0.0000,
+    `monto_total` DECIMAL(12,4) NOT NULL DEFAULT 0.0000,
+    `estado` VARCHAR(30) NOT NULL DEFAULT 'PENDIENTE',
+    `metodo_pago` VARCHAR(80) DEFAULT NULL,
+    `referencia_pago` VARCHAR(120) DEFAULT NULL,
+    `fecha_pago` DATETIME DEFAULT NULL,
+    `notas_pago` TEXT DEFAULT NULL,
+    `comprobante_ruta` VARCHAR(500) DEFAULT NULL,
+    `comprobante_path` VARCHAR(255) DEFAULT NULL,
+    `reportado_por` INT DEFAULT NULL,
+    `verificado_por` INT DEFAULT NULL,
+    `fecha_verificacion` DATETIME DEFAULT NULL,
+    `notificacion_enviada` INT NOT NULL DEFAULT 0,
+    `aviso_por_vencer_enviado` TINYINT(1) NOT NULL DEFAULT 0,
+    `fecha_aviso_por_vencer` DATETIME DEFAULT NULL,
+    `orden_padre_id` INT DEFAULT NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_waba_ord_mora` (`id_sede`, `estado`, `fecha_vencimiento`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
