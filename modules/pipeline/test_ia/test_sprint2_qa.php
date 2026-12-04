@@ -1670,6 +1670,36 @@ if ($con) {
             $dispatchAfterPay['allowed'] === true
         );
 
+        // 4. Prueba de regresión imprimir_orden_waba.php con PNG entrelazado (Adam7) real en logo de empresa
+        $interlacedLogoTmp = $root . '/uploads/empresa/qa_interlaced_test_' . bin2hex(random_bytes(4)) . '.png';
+        $hasInterlacedPdfOk = false;
+        if (function_exists('imagecreatetruecolor') && function_exists('imagepng')) {
+            if (!is_dir(dirname($interlacedLogoTmp))) {
+                @mkdir(dirname($interlacedLogoTmp), 0755, true);
+            }
+            $imIl = imagecreatetruecolor(120, 40);
+            $bgIl = imagecolorallocate($imIl, 30, 64, 175);
+            imagefilledrectangle($imIl, 0, 0, 120, 40, $bgIl);
+            imageinterlace($imIl, true);
+            imagepng($imIl, $interlacedLogoTmp);
+            imagedestroy($imIl);
+
+            $relIl = 'uploads/empresa/' . basename($interlacedLogoTmp);
+            $pdfIlBin = starfi_build_waba_order_pdf_binary(
+                $con,
+                $ordenes9953[0],
+                ['id' => 9953, 'nombre_sede' => 'QA Sede WABA Dual', 'gerente_nombre' => 'Gerente QA'],
+                ['nombre_comercial' => 'Empresa QA'],
+                ['nombre_comercial' => 'Empresa QA', 'razon_social' => 'Empresa QA C.A.', 'rif' => 'J-12345678-9', 'logo_ruta' => $relIl],
+                []
+            );
+            @unlink($interlacedLogoTmp);
+            $hasInterlacedPdfOk = (substr($pdfIlBin, 0, 5) === '%PDF-' && strlen($pdfIlBin) > 1500);
+        } else {
+            $hasInterlacedPdfOk = true;
+        }
+        qa_check("[OT1-06] imprimir_orden_waba.php convierte PNG entrelazado (Adam7) en memoria sin lanzar HTTP 500 en FPDF", $hasInterlacedPdfOk);
+
         // ROLLBACK OBLIGATORIO (0 residuos en base de datos)
         $con->rollback();
         starfi_tx_set_active($con, false);

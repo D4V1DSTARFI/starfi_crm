@@ -63,16 +63,81 @@ if (!function_exists('starfi_resolve_pdf_embeddable_image')) {
      * (convirtiendo WEBP temporalmente a JPEG si GD lo soporta).
      */
     function starfi_resolve_pdf_embeddable_image(string $absPath, array &$tempFilesCollector): array {
-        if ($absPath === '' || !is_file($absPath)) {
+        if ($absPath === '' || !is_file($absPath) || !is_readable($absPath)) {
             return ['path' => '', 'type' => ''];
         }
         $finfo = new finfo(FILEINFO_MIME_TYPE);
         $mime = strtolower(trim((string)@$finfo->file($absPath)));
 
         if ($mime === 'image/png') {
-            return ['path' => $absPath, 'type' => 'PNG'];
+            $hdr = (string)@file_get_contents($absPath, false, null, 0, 32);
+            if (strlen($hdr) < 29 || substr($hdr, 0, 8) !== "\x89PNG\r\n\x1a\n") {
+                return ['path' => '', 'type' => ''];
+            }
+            $bitDepth  = ord($hdr[24]);
+            $colorType = ord($hdr[25]);
+            $interlace = ord($hdr[28]);
+            // FPDF 1.85 soporta nativamente PNG <= 8-bit, no entrelazado y sin canal alfa complejo (tipos 0, 2, 3)
+            if ($bitDepth <= 8 && $interlace === 0 && in_array($colorType, [0, 2, 3], true)) {
+                return ['path' => $absPath, 'type' => 'PNG'];
+            }
+            // Normalizar vía GD cualquier PNG entrelazado (Adam7), de 16 bits o con canal alfa RGBA/Grayscale+Alpha
+            if (function_exists('imagecreatefrompng') && function_exists('imagepng')) {
+                $im = @imagecreatefrompng($absPath);
+                if ($im) {
+                    $srcW = max(1, imagesx($im));
+                    $srcH = max(1, imagesy($im));
+                    $maxDim = 900;
+                    if ($srcW > $maxDim || $srcH > $maxDim) {
+                        $scale = min($maxDim / $srcW, $maxDim / $srcH);
+                        $w = max(1, (int)round($srcW * $scale));
+                        $h = max(1, (int)round($srcH * $scale));
+                    } else {
+                        $w = $srcW;
+                        $h = $srcH;
+                    }
+                    $canvas = imagecreatetruecolor($w, $h);
+                    $white = imagecolorallocate($canvas, 255, 255, 255);
+                    imagefilledrectangle($canvas, 0, 0, $w, $h, $white);
+                    imagealphablending($canvas, true);
+                    imagecopyresampled($canvas, $im, 0, 0, 0, 0, $w, $h, $srcW, $srcH);
+                    imageinterlace($canvas, false);
+                    $tmpPng = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_waba_png_' . bin2hex(random_bytes(6)) . '.png';
+                    if (@imagepng($canvas, $tmpPng, 6)) {
+                        imagedestroy($im);
+                        imagedestroy($canvas);
+                        $tempFilesCollector[] = $tmpPng;
+                        return ['path' => $tmpPng, 'type' => 'PNG'];
+                    }
+                    imagedestroy($im);
+                    imagedestroy($canvas);
+                }
+            }
+            return ['path' => '', 'type' => ''];
         }
         if ($mime === 'image/jpeg' || $mime === 'image/jpg') {
+            $imgInfo = @getimagesize($absPath);
+            // Convertir JPEG CMYK (channels === 4) a RGB estándar para evitar error FPDF
+            if (is_array($imgInfo) && intval($imgInfo['channels'] ?? 3) === 4 && function_exists('imagecreatefromjpeg') && function_exists('imagejpeg')) {
+                $imJ = @imagecreatefromjpeg($absPath);
+                if ($imJ) {
+                    $w = max(1, imagesx($imJ));
+                    $h = max(1, imagesy($imJ));
+                    $canvas = imagecreatetruecolor($w, $h);
+                    imagecopy($canvas, $imJ, 0, 0, 0, 0, $w, $h);
+                    imageinterlace($canvas, false);
+                    $tmpJpg = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_waba_cmyk_' . bin2hex(random_bytes(6)) . '.jpg';
+                    if (@imagejpeg($canvas, $tmpJpg, 92)) {
+                        imagedestroy($imJ);
+                        imagedestroy($canvas);
+                        $tempFilesCollector[] = $tmpJpg;
+                        return ['path' => $tmpJpg, 'type' => 'JPG'];
+                    }
+                    imagedestroy($imJ);
+                    imagedestroy($canvas);
+                }
+                return ['path' => '', 'type' => ''];
+            }
             return ['path' => $absPath, 'type' => 'JPG'];
         }
         if ($mime === 'image/webp' && function_exists('imagecreatefromwebp') && function_exists('imagejpeg')) {
@@ -123,10 +188,17 @@ if (!class_exists('StarfiOrdenWabaPDF')) {
             $infoStartY = $topY;
 
             // Encabezado Superior Izquierdo: Logo corporativo del cliente (X = 12, Y = 10, alto = 16)
+            $logoRenderedOk = false;
             if ($this->clientLogoPath !== '' && is_file($this->clientLogoPath)) {
-                $this->Image($this->clientLogoPath, 12, 10, 0, 16, $this->clientLogoType);
-                $infoStartY = 27.5;
-            } else {
+                try {
+                    $this->Image($this->clientLogoPath, 12, 10, 0, 16, $this->clientLogoType);
+                    $infoStartY = 27.5;
+                    $logoRenderedOk = true;
+                } catch (Throwable $eLogo) {
+                    $logoRenderedOk = false;
+                }
+            }
+            if (!$logoRenderedOk) {
                 $badgeTxt = starfi_pdf_txt(mb_substr($this->clientCommercialName ?: 'EMPRESA CLIENTE', 0, 38, 'UTF-8'));
                 $this->SetFont('helvetica', 'B', 10);
                 $this->SetFillColor(30, 41, 59);
@@ -228,7 +300,11 @@ if (!class_exists('StarfiOrdenWabaPDF')) {
             $this->Cell($sealTxtWidth, 5, $sealTxt, 0, 0, 'R');
 
             if ($this->sealLogoPath !== '' && is_file($this->sealLogoPath)) {
-                $this->Image($this->sealLogoPath, $sealX, $sealY, 11);
+                try {
+                    $this->Image($this->sealLogoPath, $sealX, $sealY, 11);
+                } catch (Throwable $eSeal) {
+                    // Continuar sin interrumpir documento si el sello presenta formato incompatible
+                }
             }
         }
     }
@@ -430,7 +506,7 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
         } elseif ($estado_orden === 'PENDIENTE') {
             $color_estado = '#c53030';
             $estado_rgb   = [197, 48, 48];
-            $texto_estado = 'PENDIENTE DE PAGO';
+            $texto_estado = ($fecha_vencimiento < date('Y-m-d')) ? 'PENDIENTE (VENCIDA)' : 'PENDIENTE DE PAGO';
         }
 
         $nombre_sede_lbl = (string)($sede['nombre_sede'] ?? ('Sede #' . $id_sede_orden));
@@ -491,6 +567,7 @@ if (!function_exists('starfi_create_waba_order_fpdf')) {
     function starfi_create_waba_order_fpdf(array $vm, array &$tempFilesCollector): StarfiOrdenWabaPDF {
         $clientLogoResolved = starfi_resolve_pdf_embeddable_image($vm['cliente_logo_abs'], $tempFilesCollector);
         $compImgResolved    = starfi_resolve_pdf_embeddable_image($vm['comprobante_abs'], $tempFilesCollector);
+        $sealImgResolved    = starfi_resolve_pdf_embeddable_image($vm['seal_abs'], $tempFilesCollector);
 
         $pdf = new StarfiOrdenWabaPDF('P', 'mm', 'A4');
         $pdf->clientLogoPath       = $clientLogoResolved['path'];
@@ -507,7 +584,7 @@ if (!function_exists('starfi_create_waba_order_fpdf')) {
         $pdf->estadoTexto          = $vm['texto_estado'];
         $pdf->estadoRgb            = $vm['estado_rgb'];
         $pdf->footerNote           = $vm['footer_note'];
-        $pdf->sealLogoPath         = $vm['seal_abs'];
+        $pdf->sealLogoPath         = $sealImgResolved['path'];
 
         $pdf->AliasNbPages();
         $pdf->SetMargins(12, 12, 12);
@@ -736,7 +813,11 @@ if (!function_exists('starfi_create_waba_order_fpdf')) {
             }
 
             if ($compImgResolved['path'] !== '' && is_file($compImgResolved['path'])) {
-                $pdf->Image($compImgResolved['path'], 156, $payY + 4, 0, 32, $compImgResolved['type']);
+                try {
+                    $pdf->Image($compImgResolved['path'], 156, $payY + 4, 0, 32, $compImgResolved['type']);
+                } catch (Throwable $eComp) {
+                    // Continuar sin interrumpir si el adjunto presenta compresión no estándar
+                }
             }
         } else {
             if ($pdf->GetY() + 26 > ($pdf->GetPageHeight() - 24)) {
