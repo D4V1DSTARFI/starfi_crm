@@ -1910,6 +1910,67 @@ if ($con) {
             $fitWideComp['w'] <= 38.0 && (156.0 + $fitWideComp['w']) <= 194.001
         );
 
+        // 6. Regresiones OT-QA-CRM-2026-1205-10 (QA-BUG-CRM8-01 .. QA-BUG-CRM8-04)
+        $manViewSrc   = (string)file_get_contents($root . '/modules/manuales/manuales.php');
+        $manBackSrc   = (string)file_get_contents($root . '/modules/manuales/back_manuales.php');
+        $manJsSrc     = (string)file_get_contents($root . '/modules/manuales/funciones_manuales.js');
+        $verDocSrc    = (string)file_get_contents($root . '/ver_documento.php');
+        $wabaViewSrc  = (string)file_get_contents($root . '/modules/waba_ordenes/waba_ordenes.php');
+        $campModSrc   = (string)file_get_contents($root . '/modules/campanas/modals_campanas.php');
+        $htDocsRoot   = is_file($root . '/docs/.htaccess') ? (string)file_get_contents($root . '/docs/.htaccess') : '';
+        $htDocsGuias  = is_file($root . '/docs/guias/.htaccess') ? (string)file_get_contents($root . '/docs/guias/.htaccess') : '';
+        $htDocsVisual = is_file($root . '/docs/identidad_visual/.htaccess') ? (string)file_get_contents($root . '/docs/identidad_visual/.htaccess') : '';
+
+        qa_check("[CRM8-01] modules/manuales/manuales.php carga bootstrap-icons + css/styles.css?v=, contenedor .manuales-scroll e iframe inicial about:blank",
+            strpos($manViewSrc, 'bootstrap-icons.min.css') !== false &&
+            strpos($manViewSrc, '../../css/styles.css?v=') !== false &&
+            strpos($manViewSrc, 'class="manuales-scroll"') !== false &&
+            strpos($manViewSrc, 'src="about:blank"') !== false
+        );
+
+        $rAdminPerm = $con->query("SELECT pr.permitido FROM permisos_roles pr JOIN roles r ON r.id = pr.id_rol WHERE pr.modulo = 'manuales' AND UPPER(TRIM(r.nombre)) IN ('ADMINISTRADOR','ADMIN') LIMIT 1");
+        $rowAdminPerm = $rAdminPerm ? $rAdminPerm->fetch_assoc() : null;
+        qa_check("[CRM8-02] .htaccess bloquea docs/ y docs/guias/ (preservando identidad_visual), elimina PDF huérfano, auto-siembra RBAC manuales=1 en ADMINISTRADOR y rechaza 403 edicion=master",
+            strpos($htDocsRoot, 'Require all denied') !== false &&
+            strpos($htDocsGuias, 'Require all denied') !== false &&
+            strpos($htDocsVisual, 'Require all granted') !== false &&
+            !is_file($root . '/docs/guias/Manual_Usuario_Difusion_Masiva_STARFI_CRM.pdf') &&
+            is_file($root . '/docs/guias/Manual_Master_Difusion_Masiva_STARFI_CRM.pdf') &&
+            is_file($root . '/docs/guias/Manual_Administrador_Difusion_Masiva_STARFI_CRM.pdf') &&
+            ($rowAdminPerm && intval($rowAdminPerm['permitido']) === 1) &&
+            strpos($authSrcFull, "hasPermission('campanas')") === false &&
+            strpos($verDocSrc, 'DENEGAR_ACCESO_MANUAL_MASTER') !== false &&
+            strpos($manBackSrc, 'DENEGAR_ACCESO_MANUAL_MASTER') !== false
+        );
+
+        $unversionedCssLinks = [];
+        $riiCss = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS));
+        foreach ($riiCss as $fiCss) {
+            $pCss = str_replace('\\', '/', $fiCss->getPathname());
+            if (strpos($pCss, '/.git/') !== false || strtolower($fiCss->getExtension()) !== 'php') continue;
+            $cCss = (string)@file_get_contents($pCss);
+            if (preg_match_all('/<link[^>]+(?:styles\.css|starfi_theme\.css)[^>]*>/i', $cCss, $mCss)) {
+                foreach ($mCss[0] as $tagCss) {
+                    if (strpos($tagCss, '?v=') === false) {
+                        $unversionedCssLinks[] = substr($pCss, strlen($root) + 1);
+                    }
+                }
+            }
+        }
+        qa_check("[CRM8-03] 100% de hojas CSS locales (styles.css / starfi_theme.css) usan cache-busting ?v=, px-2 en waba_ordenes y flex-wrap en #modalManualCampanasRol",
+            empty($unversionedCssLinks) &&
+            strpos($wabaViewSrc, 'container-fluid px-2') !== false &&
+            strpos($campModSrc, 'modal-header text-white py-3 px-3 px-md-4 d-flex flex-wrap') !== false,
+            implode(', ', $unversionedCssLinks)
+        );
+
+        qa_check("[CRM8-04] back_manuales.php encapsula try/catch hacia logs_manuales.log y funciones_manuales.js fuerza salto &p=N#page=N sin duplicar auditorías",
+            strpos($manBackSrc, 'logs_manuales.log') !== false &&
+            strpos($manBackSrc, 'catch (Throwable') !== false &&
+            strpos($manJsSrc, "'&p=' + pagInt + '#page=' + pagInt") !== false &&
+            strpos($manJsSrc, 'ultimaEdicionAuditada === edicion') !== false
+        );
+
         // ROLLBACK OBLIGATORIO (0 residuos en base de datos)
         $con->rollback();
         starfi_tx_set_active($con, false);

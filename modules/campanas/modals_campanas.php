@@ -458,19 +458,19 @@
     <div class="modal fade" id="modalManualCampanasRol" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content border-0 shadow-lg" style="border-radius: 16px;">
-                <div class="modal-header text-white py-3 px-4" style="background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%); border-bottom: 3px solid #E85B14; border-radius: 16px 16px 0 0;">
-                    <div class="d-flex align-items-center gap-3">
-                        <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 42px; height: 42px; background: rgba(232, 91, 20, 0.22); border: 1px solid #E85B14; color: #FDBA74;">
+                <div class="modal-header text-white py-3 px-3 px-md-4 d-flex flex-wrap align-items-center justify-content-between" style="gap: 10px; background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%); border-bottom: 3px solid #E85B14; border-radius: 16px 16px 0 0;">
+                    <div class="d-flex align-items-center gap-3" style="min-width: 0; flex: 1 1 280px;">
+                        <div class="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0" style="width: 42px; height: 42px; background: rgba(232, 91, 20, 0.22); border: 1px solid #E85B14; color: #FDBA74;">
                             <i class="fa-solid <?= !empty($es_master_manual) ? 'fa-crown' : 'fa-store' ?> fs-5"></i>
                         </div>
-                        <div>
-                            <div class="d-flex align-items-center gap-2">
+                        <div style="min-width: 0;">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
                                 <h6 class="modal-title fw-bold mb-0">Manual Paso a Paso — Difusión Masiva WABA</h6>
                                 <span class="badge" style="background-color: #E85B14; font-size: 0.68rem;">
                                     Edición Rol: <?= !empty($es_master_manual) ? 'MASTER (Global Multi-Sede)' : 'ADMINISTRADOR (Sede)' ?>
                                 </span>
                             </div>
-                            <small class="text-white-50">
+                            <small class="text-white-50 d-block">
                                 <?php if (!empty($es_master_manual)): ?>
                                     Gobierno global de todas las líneas WABA, cuotas multi-sede, clonación maestra de plantillas y conciliación financiera.
                                 <?php else: ?>
@@ -479,7 +479,7 @@
                             </small>
                         </div>
                     </div>
-                    <div class="d-flex align-items-center gap-2 ms-auto me-2">
+                    <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
                         <a href="../../ver_documento.php?tipo=manual_campanas" target="_blank" rel="noopener" class="btn btn-outline-light btn-sm fw-semibold">
                             <i class="fa-solid fa-up-right-from-square me-1"></i>Abrir PDF
                         </a>
@@ -491,8 +491,8 @@
                             <i class="fa-solid fa-download me-1"></i>PDF Sede
                         </a>
                         <?php endif; ?>
+                        <button type="button" class="btn-close btn-close-white ms-1" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                     </div>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
 
                 <div class="modal-body p-4" style="background-color: #F8FAFC;">

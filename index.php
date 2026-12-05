@@ -147,7 +147,7 @@ if (!$db_online && $is_master_emergency) {
     <!-- Bootstrap Icons -->
     <link rel="stylesheet" href="assets/icons/bootstrap-icons/font/bootstrap-icons.min.css">
     <!-- Starfi CSS Theme (Local Zero-CDN) -->
-    <link href="assets/css/starfi_theme.css" rel="stylesheet">
+    <link href="assets/css/starfi_theme.css?v=<?= @filemtime(__DIR__ . '/assets/css/starfi_theme.css') ?: 1 ?>" rel="stylesheet">
     <link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css">
     <style>
         :root {

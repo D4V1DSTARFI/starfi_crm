@@ -175,7 +175,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <title>Iniciar Sesión | STARFI CRM</title>
     <link rel="icon" href="docs/identidad_visual/logos/isologo.ico" type="image/x-icon">
     <link href="assets/css/bootstrap.min.css" rel="stylesheet">
-    <link href="assets/css/starfi_theme.css" rel="stylesheet">
+    <link href="assets/css/starfi_theme.css?v=<?= @filemtime(__DIR__ . '/assets/css/starfi_theme.css') ?: 1 ?>" rel="stylesheet">
     <link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css">
     <style>
         body {

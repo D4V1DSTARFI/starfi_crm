@@ -247,6 +247,9 @@ function hasPermission($modulo) {
             }
             
             $rol_id = intval($row['rol']);
+            if ($modulo === 'manuales' && function_exists('starfi_ensure_sprint2_schema')) {
+                starfi_ensure_sprint2_schema($con);
+            }
             
             // Consultar permisos_roles
             $stmt_perm = $con->prepare("SELECT permitido FROM permisos_roles WHERE id_rol = ? AND modulo = ?");
@@ -271,7 +274,7 @@ function hasPermission($modulo) {
 
             if ($modulo === 'manuales') {
                 $rname_man = strtoupper(trim((string)($row['rol_nombre'] ?? '')));
-                return (($rname_man === 'ADMINISTRADOR' || $rname_man === 'ADMIN') && hasPermission('campanas'));
+                return ($rname_man === 'ADMINISTRADOR' || $rname_man === 'ADMIN');
             }
         } else {
             $stmt->close();
@@ -306,7 +309,7 @@ function requirePermission($modulo) {
             <link rel="icon" href="' . htmlspecialchars($prefix, ENT_QUOTES, 'UTF-8') . 'docs/identidad_visual/logos/isologo.ico" type="image/x-icon">
             <link href="' . htmlspecialchars($prefix, ENT_QUOTES, 'UTF-8') . 'assets/css/bootstrap.min.css" rel="stylesheet">
             <link href="' . htmlspecialchars($prefix, ENT_QUOTES, 'UTF-8') . 'assets/icons/bootstrap-icons/font/bootstrap-icons.min.css" rel="stylesheet">
-            <link href="' . htmlspecialchars($prefix, ENT_QUOTES, 'UTF-8') . 'assets/css/starfi_theme.css" rel="stylesheet">
+            <link href="' . htmlspecialchars($prefix, ENT_QUOTES, 'UTF-8') . 'assets/css/starfi_theme.css?v=' . (function_exists('starfi_asset_v') ? starfi_asset_v('assets/css/starfi_theme.css') : 1) . '" rel="stylesheet">
             <style>
                 body { background-color: #F8FAFC; height: 100vh; display: flex; align-items: center; justify-content: center; font-family: var(--font-family, sans-serif); }
                 .error-card { border-radius: 16px; padding: 40px; text-align: center; max-width: 480px; box-shadow: 0 10px 25px rgba(0,0,0,0.05); border: 1px solid #E2E8F0; background-color: white; }

@@ -20,8 +20,8 @@ $nombre_agente = $agente['nombre_completo'] ?? 'Usuario';
     <link href="../../assets/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="../../assets/icons/bootstrap-icons/font/bootstrap-icons.min.css">
     <link rel="stylesheet" href="../../assets/vendor/fontawesome/css/all.min.css">
-    <link href="../../assets/css/starfi_theme.css" rel="stylesheet">
-    <link rel="stylesheet" href="../../css/styles.css">
+    <link href="../../assets/css/starfi_theme.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/starfi_theme.css') ?: 1 ?>" rel="stylesheet">
+    <link rel="stylesheet" href="../../css/styles.css?v=<?= @filemtime(__DIR__ . '/../../css/styles.css') ?: 1 ?>">
 
     <style>
         .config-container {

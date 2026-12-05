@@ -225,6 +225,19 @@ if (!function_exists('starfi_tx_is_active')) {
     }
 }
 
+if (!function_exists('starfi_asset_v')) {
+    /**
+     * Devuelve el timestamp de última modificación (@filemtime) de un activo estático local
+     * relativo a la raíz del proyecto para invalidación inmediata de caché tras despliegues OTA (CHK-LAN-04).
+     */
+    function starfi_asset_v(string $relFromRoot): int {
+        $clean = ltrim(str_replace('\\', '/', $relFromRoot), '/');
+        $abs = dirname(__DIR__) . '/' . $clean;
+        $mt = @filemtime($abs);
+        return ($mt && $mt > 0) ? (int)$mt : 1;
+    }
+}
+
 if (!function_exists('starfi_ensure_sprint2_schema')) {
     function starfi_ensure_sprint2_schema($con) {
         if (!$con) {
@@ -234,12 +247,15 @@ if (!function_exists('starfi_ensure_sprint2_schema')) {
             return;
         }
         $dbHash = starfi_db_schema_hash($con);
-        $flag = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_sprint3_schema_v7_' . $dbHash . '.flag';
+        $flag = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_sprint3_schema_v8_' . $dbHash . '.flag';
         if (@file_exists($flag) && (time() - @filemtime($flag)) < 86400) {
             $chkTbl = @mysqli_query($con, "SHOW TABLES LIKE 'pipeline_oportunidades'");
             $chkIdxSent = @mysqli_query($con, "SHOW INDEX FROM `conversaciones` WHERE Key_name = 'idx_linea_sentimiento'");
             $chkUkCli = @mysqli_query($con, "SHOW INDEX FROM `clientes_contactos` WHERE Key_name = 'uk_empresa_whatsapp_sede'");
-            if ($chkTbl && mysqli_num_rows($chkTbl) > 0 && $chkIdxSent && mysqli_num_rows($chkIdxSent) > 0 && $chkUkCli && mysqli_num_rows($chkUkCli) >= 3) {
+            $chkManPerm = @mysqli_query($con, "SELECT COUNT(*) AS c FROM `permisos_roles` WHERE `modulo` = 'manuales'");
+            $rowManPerm = $chkManPerm ? mysqli_fetch_assoc($chkManPerm) : null;
+            $hasManPerm = ($rowManPerm && intval($rowManPerm['c']) > 0);
+            if ($chkTbl && mysqli_num_rows($chkTbl) > 0 && $chkIdxSent && mysqli_num_rows($chkIdxSent) > 0 && $chkUkCli && mysqli_num_rows($chkUkCli) >= 3 && $hasManPerm) {
                 return;
             }
         }
@@ -351,6 +367,38 @@ if (!function_exists('starfi_ensure_sprint2_schema')) {
             `fecha_actualizacion` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         @mysqli_query($con, "INSERT IGNORE INTO `config_sla` (`id_sede`, `verde_max_min`, `amarillo_max_min`, `round_robin_online_min`, `alerta_sonora_activa`) VALUES (0, 5, 15, 5, 1)");
+
+        // 5. Auto-siembra idempotente RBAC del módulo 'manuales' (permitido=1 para ADMINISTRADOR/ADMIN y permitido=0 para demás roles no-Master)
+        $chkRolesTbl = @mysqli_query($con, "SHOW TABLES LIKE 'roles'");
+        $chkPermTbl  = @mysqli_query($con, "SHOW TABLES LIKE 'permisos_roles'");
+        if ($chkRolesTbl && mysqli_num_rows($chkRolesTbl) > 0 && $chkPermTbl && mysqli_num_rows($chkPermTbl) > 0) {
+            $stmtRolesSeed = @$con->prepare("SELECT id, nombre FROM roles WHERE id != 1 AND UPPER(TRIM(nombre)) != 'MASTER' ORDER BY id ASC");
+            $stmtChkSeed   = @$con->prepare("SELECT id FROM permisos_roles WHERE id_rol = ? AND modulo = 'manuales' LIMIT 1");
+            $stmtInsSeed   = @$con->prepare("INSERT INTO permisos_roles (id_rol, modulo, permitido) VALUES (?, 'manuales', ?)");
+            if ($stmtRolesSeed && $stmtChkSeed && $stmtInsSeed && @$stmtRolesSeed->execute()) {
+                $resRolesSeed = $stmtRolesSeed->get_result();
+                $rolesToSeed = [];
+                while ($resRolesSeed && ($rRole = $resRolesSeed->fetch_assoc())) {
+                    $rolesToSeed[] = $rRole;
+                }
+                foreach ($rolesToSeed as $rRole) {
+                    $ridSeed = intval($rRole['id']);
+                    $rnomSeed = strtoupper(trim((string)($rRole['nombre'] ?? '')));
+                    $stmtChkSeed->bind_param('i', $ridSeed);
+                    if (@$stmtChkSeed->execute()) {
+                        $rEx = $stmtChkSeed->get_result();
+                        if (!$rEx || $rEx->num_rows === 0) {
+                            $permDef = ($rnomSeed === 'ADMINISTRADOR' || $rnomSeed === 'ADMIN') ? 1 : 0;
+                            $stmtInsSeed->bind_param('ii', $ridSeed, $permDef);
+                            @$stmtInsSeed->execute();
+                        }
+                    }
+                }
+            }
+            if ($stmtRolesSeed) { @$stmtRolesSeed->close(); }
+            if ($stmtChkSeed)   { @$stmtChkSeed->close(); }
+            if ($stmtInsSeed)   { @$stmtInsSeed->close(); }
+        }
 
         @file_put_contents($flag, date('Y-m-d H:i:s'));
     }

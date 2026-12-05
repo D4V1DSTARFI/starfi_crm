@@ -26,22 +26,20 @@ if (!$es_master && $rol_agente !== 'ADMINISTRADOR' && $rol_agente !== 'ADMIN') {
     <title>Manuales de Uso | STARFI CRM</title>
     <link rel="icon" href="../../docs/identidad_visual/logos/isologo.ico" type="image/x-icon">
     <link href="../../assets/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="../../assets/icons/bootstrap-icons/font/bootstrap-icons.min.css">
+    <link href="../../assets/css/starfi_theme.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/starfi_theme.css') ?: 1 ?>" rel="stylesheet">
     <link rel="stylesheet" href="../../assets/vendor/fontawesome/css/all.min.css">
-    <link href="../../assets/css/starfi_theme.css" rel="stylesheet">
+    <link rel="stylesheet" href="../../css/styles.css?v=<?= @filemtime(__DIR__ . '/../../css/styles.css') ?: 1 ?>">
     <style>
-        .app-container {
-            display: flex;
-            min-height: calc(100vh - 60px);
-            background-color: #F1F5F9;
-        }
-
-        .main-content {
+        .manuales-scroll {
             flex: 1 1 0%;
-            min-width: 0;
+            width: 100%;
             max-width: 100%;
-            display: flex;
-            flex-direction: column;
+            min-width: 0;
+            min-height: 0;
+            overflow-y: auto;
             overflow-x: hidden;
+            background-color: var(--bg-main, #F1F5F9);
         }
 
         .role-choice-card {
@@ -119,7 +117,8 @@ if (!$es_master && $rol_agente !== 'ADMINISTRADOR' && $rol_agente !== 'ADMIN') {
         <?php renderSidebar('manuales'); ?>
 
         <main class="main-content">
-            <div class="container-fluid p-4">
+            <div class="manuales-scroll">
+                <div class="container-fluid p-3 p-md-4">
 
                 <?php if ($es_master): ?>
                 <!-- ========================================================================= -->
@@ -255,11 +254,12 @@ if (!$es_master && $rol_agente !== 'ADMINISTRADOR' && $rol_agente !== 'ADMIN') {
 
                     <div class="pdf-Stage-card">
                         <iframe id="iframeVisorManualPdf"
-                            src="<?= $es_master ? 'about:blank' : '../../ver_documento.php?tipo=manual_campanas&amp;edicion=administrador' ?>"
+                            src="about:blank"
                             title="Visor de Manual Oficial en PDF"></iframe>
                     </div>
                 </div>
 
+                </div>
             </div>
         </main>
     </div>
@@ -270,7 +270,7 @@ if (!$es_master && $rol_agente !== 'ADMINISTRADOR' && $rol_agente !== 'ADMIN') {
     ?>
 
     <script src="../../assets/js/bootstrap.bundle.min.js"></script>
-    <script src="funciones_manuales.js?v=<?= time() ?>"></script>
+    <script src="funciones_manuales.js?v=<?= @filemtime(__DIR__ . '/funciones_manuales.js') ?: 1 ?>"></script>
 </body>
 
 </html>

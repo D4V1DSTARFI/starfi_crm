@@ -1,0 +1,10 @@
+# STARFI CRM - Bloqueo estricto de descarga directa de manuales PDF e informes (streaming exclusivo vía ver_documento.php)
+Options -Indexes
+
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

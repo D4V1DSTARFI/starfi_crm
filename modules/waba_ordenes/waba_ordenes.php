@@ -39,9 +39,9 @@ if ($con) {
     <link rel="icon" href="../../docs/identidad_visual/logos/isologo.ico" type="image/x-icon">
     <link href="../../assets/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="../../assets/icons/bootstrap-icons/font/bootstrap-icons.min.css">
-    <link href="../../assets/css/starfi_theme.css" rel="stylesheet">
+    <link href="../../assets/css/starfi_theme.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/starfi_theme.css') ?: 1 ?>" rel="stylesheet">
     <link rel="stylesheet" href="../../assets/vendor/fontawesome/css/all.min.css">
-    <link rel="stylesheet" href="../../css/styles.css">
+    <link rel="stylesheet" href="../../css/styles.css?v=<?= @filemtime(__DIR__ . '/../../css/styles.css') ?: 1 ?>">
     <style>
         .waba-ordenes-scroll {
             flex: 1 1 0%;
@@ -132,7 +132,7 @@ if ($con) {
 
         <main class="main-content">
             <div class="waba-ordenes-scroll">
-                <div class="container-fluid px-0">
+                <div class="container-fluid px-2">
                     <!-- Cabecera y Navegación Directa -->
                     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
                         <div style="min-width: 0;">

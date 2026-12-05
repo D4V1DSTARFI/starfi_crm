@@ -2,13 +2,14 @@
  * modules/manuales/funciones_manuales.js
  * Lógica Frontend del Módulo de Manuales de Uso | STARFI CRM
  * - Si el usuario es MASTER: muestra primero la pantalla de elección (MASTER vs ADMINISTRADOR) antes de abrir el PDF.
- * - Si el usuario es ADMINISTRADOR: ingresa directamente sin preguntar a su PDF oficial de ADMINISTRADOR.
+ * - Si el usuario es ADMINISTRADOR: ingresa directamente sin preguntar a su PDF oficial de ADMINISTRADOR (1 sola carga).
  */
 
 (function () {
     'use strict';
 
     let edicionActual = '';
+    let ultimaEdicionAuditada = '';
 
     function obtenerConfigBody() {
         const body = document.body;
@@ -19,6 +20,10 @@
     }
 
     function registrarAperturaAuditoria(edicion) {
+        if (ultimaEdicionAuditada === edicion) {
+            return;
+        }
+        ultimaEdicionAuditada = edicion;
         const fd = new FormData();
         fd.append('action', 'registrar_apertura');
         fd.append('edicion', edicion);
@@ -29,9 +34,10 @@
         }).catch(function () {});
     }
 
-    window.abrirEdicionManual = function (edicion, pageNum) {
+    window.abrirEdicionManual = function (edicion, pageNum, skipAudit) {
         const cfg = obtenerConfigBody();
         const edicionSegura = (cfg.esMaster && edicion === 'master') ? 'master' : 'administrador';
+        const cambioEdicion = (edicionActual !== edicionSegura);
         edicionActual = edicionSegura;
 
         const gateBox = document.getElementById('boxSelectorPrevioMaster');
@@ -45,8 +51,11 @@
         const btnSwitchMaster = document.getElementById('btnSwitchRapidoMaster');
         const btnSwitchAdmin = document.getElementById('btnSwitchRapidoAdmin');
 
+        const pagInt = parseInt(pageNum, 10) || 0;
         const basePdfUrl = '../../ver_documento.php?tipo=manual_campanas&edicion=' + encodeURIComponent(edicionSegura);
-        const targetUrl = pageNum && pageNum > 0 ? (basePdfUrl + '#page=' + parseInt(pageNum, 10)) : basePdfUrl;
+        const targetUrl = pagInt > 0
+            ? (basePdfUrl + '&p=' + pagInt + '#page=' + pagInt)
+            : basePdfUrl;
 
         if (gateBox) {
             gateBox.classList.add('d-none');
@@ -99,11 +108,13 @@
         if (btnDescargar) {
             btnDescargar.href = basePdfUrl + '&download=1';
         }
-        if (iframe) {
+        if (iframe && iframe.getAttribute('src') !== targetUrl) {
             iframe.src = targetUrl;
         }
 
-        registrarAperturaAuditoria(edicionSegura);
+        if (!skipAudit && cambioEdicion) {
+            registrarAperturaAuditoria(edicionSegura);
+        }
     };
 
     window.volverSelectorMaster = function () {
@@ -134,14 +145,16 @@
             }
         }
         const ed = edicionActual || obtenerConfigBody().edicionInicial;
-        window.abrirEdicionManual(ed, numPag);
+        const pagInt = Math.max(1, parseInt(numPag, 10) || 1);
+        const yaEnMismaEdicion = (edicionActual === ed);
+        window.abrirEdicionManual(ed, pagInt, yaEnMismaEdicion);
     };
 
     document.addEventListener('DOMContentLoaded', function () {
         const cfg = obtenerConfigBody();
-        // Si es ADMINISTRADOR (no MASTER), entra de una vez directo a su PDF sin pantalla previa
+        // Si es ADMINISTRADOR (no MASTER), entra de una vez directo a su PDF con 1 única petición HTTP
         if (!cfg.esMaster) {
-            window.abrirEdicionManual('administrador', 0);
+            window.abrirEdicionManual('administrador', 0, false);
         }
     });
 })();

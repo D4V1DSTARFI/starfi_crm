@@ -2,7 +2,7 @@
 
 - **Proyecto:** `STARFI CRM` (`c:\xampp\htdocs\starfi_crm`)
 - **Rama Activa:** `development`
-- **Estándar de Calidad y Seguridad:** `QA-STD-GLOBAL-2.1` (`135 / 135 PASS`)
+- **Estándar de Calidad y Seguridad:** `QA-STD-GLOBAL-2.1` (`147 / 147 PASS`)
 - **Roles Autorizados:** Exclusivamente `MASTER` (Gobierno Global Multi-Sede) y `ADMINISTRADOR` (Gestión Operativa de Sede)
 
 ---
@@ -30,7 +30,7 @@ Se diseñó, ilustró e integró en **STARFI CRM** el ecosistema oficial de docu
 | Rol en Base de Datos | Permiso en `manuales` y `campanas` | Al entrar a `modules/manuales/manuales.php` | Edición PDF Entregada por `ver_documento.php` |
 | :--- | :---: | :--- | :--- |
 | **`MASTER`** (`id = 1` / Rol `MASTER`) | **PERMITIDO** | Muestra primero el **Selector Previo** para elegir entre **Manual `MASTER`** o **Manual `ADMINISTRADOR`**, con conmutador rápido en la barra superior. | `Manual_Master_Difusion_Masiva_STARFI_CRM.pdf` *(o el de `ADMINISTRADOR` si selecciona `edicion=administrador`)* |
-| **`ADMINISTRADOR`** (`id_rol = 2`, vinculado a su `id_sede`) | **PERMITIDO** | **Entra directo de una vez** al visor cargando automáticamente su manual de sede sin pantalla previa. | Siempre `Manual_Administrador_Difusion_Masiva_STARFI_CRM.pdf` *(ignora cualquier parámetro `edicion=master`)* |
+| **`ADMINISTRADOR`** (`id_rol = 2`, vinculado a su `id_sede`) | **PERMITIDO** | **Entra directo de una vez** al visor cargando automáticamente su manual de sede sin pantalla previa (`1` única descarga PDF). | `Manual_Administrador_Difusion_Masiva_STARFI_CRM.pdf` *(rechaza con **`HTTP 403`** auditado cualquier solicitud `edicion=master` o `audiencia=master`)* |
 | **`OPERADOR` / Otros roles** | **DENEGADO (`403`)** | No aparece en el Dashboard ni en el Sidebar; acceso directo bloqueado con `HTTP 403 Acceso Restringido`. | Bloqueado con `HTTP 403 Acceso denegado` |
 
 ---
@@ -53,7 +53,7 @@ Se diseñó, ilustró e integró en **STARFI CRM** el ecosistema oficial de docu
 | :--- | :--- |
 | `docs/guias/Manual_Master_Difusion_Masiva_STARFI_CRM.pdf` | Manual PDF de 8 páginas exclusivo para el rol **`MASTER`** (Gobierno Multi-Sede, cuotas `/Sede`, clonador maestro, Órdenes WABA y Error Meta `131042`). |
 | `docs/guias/Manual_Administrador_Difusion_Masiva_STARFI_CRM.pdf` | Manual PDF de 8 páginas exclusivo para el rol **`ADMINISTRADOR`** (operación aislada en su sede asignada, clientes locales/CSV, tandas diarias, Drip y Auditoría 360°). |
-| `docs/guias/Manual_Usuario_Difusion_Masiva_STARFI_CRM.pdf` | Copia maestra de respaldo en `docs/guias/`. |
+| `docs/.htaccess` y `docs/guias/.htaccess` | Bloquean descarga HTTP directa sin sesión (`HTTP 403`), exigiendo streaming autenticado vía `ver_documento.php` (mientras `docs/identidad_visual/.htaccess` permite logos y fuentes públicas). |
 | `assets/img/manuales/camp_master_*.png` | 4 capturas anotadas exclusivas de la interfaz `MASTER` (`vista`, `audiencia`, `plan`, `auditoria`). |
 | `assets/img/manuales/camp_admin_*.png` | 4 capturas anotadas exclusivas de la interfaz `ADMINISTRADOR` de sede (`vista`, `audiencia`, `plan`, `auditoria`). |
 | `assets/img/manuales/camp_shared_*.png` | 3 capturas anotadas comunes (`paso1`, `aprobacion`, `plantillas`), exportadas en PNG RGB no-entrelazado. |
@@ -105,7 +105,7 @@ Comando ejecutado:
 c:\xampp\php\php.exe c:\xampp\htdocs\starfi_crm\modules\pipeline\test_ia\test_sprint2_qa.php
 
 Resultado:
-CONTROLES APROBADOS : 135
+CONTROLES APROBADOS : 147
 CONTROLES FALLIDOS  : 0
 DICTAMEN LOCAL      : 100% PASS — APTO PARA SOLICITAR PASE A GO
 ```

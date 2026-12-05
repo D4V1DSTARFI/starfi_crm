@@ -1,0 +1,10 @@
+# STARFI CRM - Bloqueo de acceso HTTP directo a documentación interna (QA-STD-GLOBAL-2.1)
+Options -Indexes
+
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

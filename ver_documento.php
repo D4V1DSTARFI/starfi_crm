@@ -6,6 +6,7 @@
 
 @ini_set('display_errors', '0');
 require_once __DIR__ . '/core/auth.php';
+require_once __DIR__ . '/core/audit.php';
 
 if (!isset($_SESSION['agente_id']) || empty($_SESSION['agente_id'])) {
     http_response_code(403);
@@ -178,13 +179,30 @@ if ($exp_id > 0 || $tipo === 'expediente' || $tipo === 'expediente_legacy') {
     $target_path = $cand;
 } elseif ($tipo === 'manual_campanas') {
     $es_rol_master = ($agente_id === 1 || $rol === 'MASTER');
-    $es_rol_permitido_manual = ($es_rol_master || (($rol === 'ADMINISTRADOR' || $rol === 'ADMIN') && (hasPermission('manuales') || hasPermission('campanas'))));
+    $es_rol_permitido_manual = ($es_rol_master || (($rol === 'ADMINISTRADOR' || $rol === 'ADMIN') && hasPermission('manuales')));
     if (!$es_rol_permitido_manual) {
         http_response_code(403);
+        header('Content-Type: text/plain; charset=utf-8');
         exit('Acceso denegado: este manual está restringido exclusivamente a los roles MASTER y ADMINISTRADOR.');
     }
 
-    $edicion_req = strtolower(trim((string)($_GET['edicion'] ?? '')));
+    $edicion_req = strtolower(trim((string)($_REQUEST['edicion'] ?? ($_REQUEST['audiencia'] ?? ''))));
+    if (!$es_rol_master && $edicion_req === 'master') {
+        registrar_auditoria(
+            'manuales',
+            'DENEGAR_ACCESO_MANUAL_MASTER',
+            "Intento bloqueado (HTTP 403) de descarga/visualización de Manual MASTER desde rol {$rol}",
+            null,
+            ['edicion_solicitada' => $edicion_req, 'rol_usuario' => $rol],
+            $con,
+            $agente_id,
+            $user_sede > 0 ? $user_sede : null
+        );
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Acceso denegado: la edición MASTER está restringida exclusivamente al rol MASTER.');
+    }
+
     if ($es_rol_master && $edicion_req !== 'administrador') {
         $manual_filename = 'Manual_Master_Difusion_Masiva_STARFI_CRM.pdf';
     } else {

@@ -18,11 +18,11 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
     <!-- Iconos de Bootstrap (Local) -->
     <link rel="stylesheet" href="../../assets/icons/bootstrap-icons/font/bootstrap-icons.min.css">
     <!-- Tema Global STARFI -->
-    <link href="../../assets/css/starfi_theme.css" rel="stylesheet">
+    <link href="../../assets/css/starfi_theme.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/starfi_theme.css') ?: 1 ?>" rel="stylesheet">
 
     <!-- FontAwesome Local -->
     <link rel="stylesheet" href="../../assets/vendor/fontawesome/css/all.min.css">
-    <link rel="stylesheet" href="../../css/styles.css">
+    <link rel="stylesheet" href="../../css/styles.css?v=<?= @filemtime(__DIR__ . '/../../css/styles.css') ?: 1 ?>">
     
     <style>
         .config-container {
