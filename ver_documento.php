@@ -33,7 +33,7 @@ $tipo = trim((string)($_GET['tipo'] ?? ''));
 $file = basename((string)($_GET['file'] ?? ''));
 $exp_id = intval($_GET['id'] ?? 0);
 
-if ($exp_id <= 0 && ($file === '' || $file === '.' || $file === '..' || strpos($file, '.htaccess') !== false || strpos($file, '.gitkeep') !== false)) {
+if ($exp_id <= 0 && $tipo !== 'manual_campanas' && ($file === '' || $file === '.' || $file === '..' || strpos($file, '.htaccess') !== false || strpos($file, '.gitkeep') !== false)) {
     http_response_code(400);
     exit('Archivo inválido.');
 }
@@ -176,6 +176,28 @@ if ($exp_id > 0 || $tipo === 'expediente' || $tipo === 'expediente_legacy') {
         exit('Comprobante no encontrado.');
     }
     $target_path = $cand;
+} elseif ($tipo === 'manual_campanas') {
+    $es_rol_master = ($agente_id === 1 || $rol === 'MASTER');
+    $es_rol_permitido_manual = ($es_rol_master || (($rol === 'ADMINISTRADOR' || $rol === 'ADMIN') && (hasPermission('manuales') || hasPermission('campanas'))));
+    if (!$es_rol_permitido_manual) {
+        http_response_code(403);
+        exit('Acceso denegado: este manual está restringido exclusivamente a los roles MASTER y ADMINISTRADOR.');
+    }
+
+    $edicion_req = strtolower(trim((string)($_GET['edicion'] ?? '')));
+    if ($es_rol_master && $edicion_req !== 'administrador') {
+        $manual_filename = 'Manual_Master_Difusion_Masiva_STARFI_CRM.pdf';
+    } else {
+        $manual_filename = 'Manual_Administrador_Difusion_Masiva_STARFI_CRM.pdf';
+    }
+
+    $baseGuias = realpath(__DIR__ . '/docs/guias');
+    $cand = $baseGuias ? realpath($baseGuias . '/' . $manual_filename) : false;
+    if (!$cand || !$baseGuias || strpos($cand, $baseGuias) !== 0 || !is_file($cand)) {
+        http_response_code(404);
+        exit('Manual PDF no encontrado.');
+    }
+    $target_path = $cand;
 } else {
     http_response_code(400);
     exit('Tipo de recurso no soportado.');
@@ -192,7 +214,8 @@ header('X-Content-Type-Options: nosniff');
 header('Cache-Control: private, no-store, max-age=0');
 header('Content-Type: ' . $mime);
 header('Content-Length: ' . filesize($target_path));
-$disp = ($mime === 'application/octet-stream') ? 'attachment' : 'inline';
+$forzar_descarga = !empty($_GET['download']) && $_GET['download'] === '1';
+$disp = ($mime === 'application/octet-stream' || $forzar_descarga) ? 'attachment' : 'inline';
 header('Content-Disposition: ' . $disp . '; filename="' . rawurlencode(basename($target_path)) . '"');
 readfile($target_path);
 exit;

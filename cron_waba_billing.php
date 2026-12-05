@@ -119,56 +119,55 @@ if (!function_exists('starfi_run_waba_billing_cycle')) {
             if (in_array($ciclo, ['MENSUAL', 'QUINCENAL'], true)) {
                 $windows = WabaBillingGuardService::computeClosedPeriodicWindows($cfg, $hoyYmd);
                 foreach ($windows as $win) {
-                    $slice = WabaBillingGuardService::resolveUnbilledSlice($con, $idSede, $win['desde'], $win['hasta']);
-                    if ($slice === null) {
-                        continue;
-                    }
-                    $concPer = conciliar_consumo_sede($con, $idSede, $slice['desde'], $slice['hasta']);
-                    if (($concPer['status'] ?? '') !== 'success') {
-                        continue;
-                    }
-                    $montoPer = floatval($concPer['costo_final'] ?? 0);
-                    $volPer   = intval($concPer['mensajes_totales'] ?? 0);
-                    if ($montoPer <= 0 || $volPer <= 0) {
-                        continue;
-                    }
+                    $slices = WabaBillingGuardService::resolveUnbilledSlices($con, $idSede, $win['desde'], $win['hasta']);
+                    foreach ($slices as $slice) {
+                        $concPer = conciliar_consumo_sede($con, $idSede, $slice['desde'], $slice['hasta']);
+                        if (($concPer['status'] ?? '') !== 'success') {
+                            continue;
+                        }
+                        $montoPer = floatval($concPer['costo_final'] ?? 0);
+                        $volPer   = intval($concPer['mensajes_totales'] ?? 0);
+                        if ($montoPer <= 0 || $volPer <= 0) {
+                            continue;
+                        }
 
-                    $resEmit = emitir_orden_sede(
-                        $con,
-                        $idSede,
-                        $slice['desde'],
-                        $slice['hasta'],
-                        null,
-                        $win['tipo_corte'],
-                        $hoyYmd
-                    );
-                    if (($resEmit['status'] ?? '') === 'success') {
-                        $summary['ordenes_periodicas']++;
-                        $summary['ordenes_generadas']++;
-                        $summary['ordenes_detalle'][] = $resEmit;
-
-                        registrar_auditoria(
-                            'waba_ordenes',
-                            'CRON_CIERRE_PERIODICO_WABA',
-                            "Orden periódica ({$win['tipo_corte']}) #{$resEmit['id_orden']} emitida automáticamente para {$nomSede} ({$slice['desde']} al {$slice['hasta']}, vence {$resEmit['fecha_vencimiento']})",
-                            null,
-                            [
-                                'id_orden'          => $resEmit['id_orden'],
-                                'codigo_orden'      => $resEmit['codigo_orden'] ?? null,
-                                'id_sede'           => $idSede,
-                                'tipo_corte'        => $win['tipo_corte'],
-                                'fecha_desde'       => $slice['desde'],
-                                'fecha_hasta'       => $slice['hasta'],
-                                'fecha_vencimiento' => $resEmit['fecha_vencimiento'] ?? null,
-                                'monto_total'       => $resEmit['monto_total'],
-                            ],
+                        $resEmit = emitir_orden_sede(
                             $con,
+                            $idSede,
+                            $slice['desde'],
+                            $slice['hasta'],
                             null,
-                            $idSede
+                            $win['tipo_corte'],
+                            $hoyYmd
                         );
+                        if (($resEmit['status'] ?? '') === 'success') {
+                            $summary['ordenes_periodicas']++;
+                            $summary['ordenes_generadas']++;
+                            $summary['ordenes_detalle'][] = $resEmit;
 
-                        if ($verbose) {
-                            echo " - [CIERRE {$win['tipo_corte']}] Orden #{$resEmit['id_orden']} generada (\${$resEmit['monto_total']} USD, vence {$resEmit['fecha_vencimiento']}).\n";
+                            registrar_auditoria(
+                                'waba_ordenes',
+                                'CRON_CIERRE_PERIODICO_WABA',
+                                "Orden periódica ({$win['tipo_corte']}) #{$resEmit['id_orden']} emitida automáticamente para {$nomSede} ({$slice['desde']} al {$slice['hasta']}, vence {$resEmit['fecha_vencimiento']})",
+                                null,
+                                [
+                                    'id_orden'          => $resEmit['id_orden'],
+                                    'codigo_orden'      => $resEmit['codigo_orden'] ?? null,
+                                    'id_sede'           => $idSede,
+                                    'tipo_corte'        => $win['tipo_corte'],
+                                    'fecha_desde'       => $slice['desde'],
+                                    'fecha_hasta'       => $slice['hasta'],
+                                    'fecha_vencimiento' => $resEmit['fecha_vencimiento'] ?? null,
+                                    'monto_total'       => $resEmit['monto_total'],
+                                ],
+                                $con,
+                                null,
+                                $idSede
+                            );
+
+                            if ($verbose) {
+                                echo " - [CIERRE {$win['tipo_corte']}] Orden #{$resEmit['id_orden']} generada (\${$resEmit['monto_total']} USD, vence {$resEmit['fecha_vencimiento']}).\n";
+                            }
                         }
                     }
                 }
@@ -178,40 +177,38 @@ if (!function_exists('starfi_run_waba_billing_cycle')) {
             // B. CORTE ANTICIPADO POR UMBRAL (limite_facturacion > 0)
             // -----------------------------------------------------------------
             if ($limite > 0) {
-                $fechaDesdeUmbral = date('Y-m-01', strtotime($hoyYmd));
-                $stmtLast = $con->prepare(
-                    "SELECT MAX(fecha_hasta) AS ultima_hasta
-                     FROM waba_ordenes_cobro
-                     WHERE id_sede = ?
-                       AND estado NOT IN ('FUSIONADO', 'ANULADA')"
-                );
-                if ($stmtLast) {
-                    $stmtLast->bind_param('i', $idSede);
-                    if (@$stmtLast->execute()) {
-                        $rLast = $stmtLast->get_result();
-                        $rowLast = $rLast ? $rLast->fetch_assoc() : null;
-                        if ($rowLast && !empty($rowLast['ultima_hasta'])) {
-                            $fechaDesdeUmbral = date('Y-m-d', strtotime((string)$rowLast['ultima_hasta'] . ' + 1 day'));
+                $minFechaReal = WabaBillingGuardService::getEarliestBillableDate($con, $idSede, $ayerYmd);
+                if ($minFechaReal <= $ayerYmd) {
+                    $umbralSlices = WabaBillingGuardService::resolveUnbilledSlices($con, $idSede, $minFechaReal, $ayerYmd);
+                    $slicesConConsumo = [];
+                    $costoBaseAcum = 0.0;
+                    $montoEstUmb   = 0.0;
+
+                    foreach ($umbralSlices as $uSlice) {
+                        $concUmb = conciliar_consumo_sede($con, $idSede, $uSlice['desde'], $uSlice['hasta']);
+                        if (($concUmb['status'] ?? '') === 'success') {
+                            $cBaseSl  = floatval($concUmb['costo_meta'] ?? 0);
+                            $cFinalSl = floatval($concUmb['costo_final'] ?? 0);
+                            $volSl    = intval($concUmb['mensajes_totales'] ?? 0);
+                            if ($cFinalSl > 0 && $volSl > 0) {
+                                $costoBaseAcum += $cBaseSl;
+                                $montoEstUmb   += $cFinalSl;
+                                $slicesConConsumo[] = $uSlice;
+                            }
                         }
                     }
-                    $stmtLast->close();
-                }
 
-                if ($fechaDesdeUmbral <= $ayerYmd) {
-                    $concUmb = conciliar_consumo_sede($con, $idSede, $fechaDesdeUmbral, $ayerYmd);
-                    if (($concUmb['status'] ?? '') === 'success') {
-                        $costoBaseAcum = floatval($concUmb['costo_meta'] ?? 0);
-                        $montoEstUmb   = floatval($concUmb['costo_final'] ?? 0);
-                        if ($verbose) {
-                            echo " - Consumo acumulado no facturado ({$fechaDesdeUmbral} al {$ayerYmd}): Base \$" . number_format($costoBaseAcum, 2) . " / Final \$" . number_format($montoEstUmb, 2) . "\n";
-                        }
+                    if ($verbose && !empty($slicesConConsumo)) {
+                        echo " - Consumo acumulado no facturado ({$minFechaReal} al {$ayerYmd}): Base \$" . number_format($costoBaseAcum, 2) . " / Final \$" . number_format($montoEstUmb, 2) . "\n";
+                    }
 
-                        if ($costoBaseAcum >= $limite && $montoEstUmb > 0) {
+                    if ($costoBaseAcum >= $limite && $montoEstUmb > 0) {
+                        foreach ($slicesConConsumo as $uSliceEmit) {
                             $resUmb = emitir_orden_sede(
                                 $con,
                                 $idSede,
-                                $fechaDesdeUmbral,
-                                $ayerYmd,
+                                $uSliceEmit['desde'],
+                                $uSliceEmit['hasta'],
                                 null,
                                 'UMBRAL',
                                 $hoyYmd
@@ -224,15 +221,15 @@ if (!function_exists('starfi_run_waba_billing_cycle')) {
                                 registrar_auditoria(
                                     'waba_ordenes',
                                     'CRON_EMISION_ORDEN_WABA',
-                                    "Orden automática por umbral #{$resUmb['id_orden']} emitida para {$nomSede} (vence {$resUmb['fecha_vencimiento']})",
+                                    "Orden automática por umbral #{$resUmb['id_orden']} emitida para {$nomSede} ({$uSliceEmit['desde']} al {$uSliceEmit['hasta']}, vence {$resUmb['fecha_vencimiento']})",
                                     null,
                                     [
                                         'id_orden'          => $resUmb['id_orden'],
                                         'codigo_orden'      => $resUmb['codigo_orden'] ?? null,
                                         'id_sede'           => $idSede,
                                         'tipo_corte'        => 'UMBRAL',
-                                        'fecha_desde'       => $fechaDesdeUmbral,
-                                        'fecha_hasta'       => $ayerYmd,
+                                        'fecha_desde'       => $uSliceEmit['desde'],
+                                        'fecha_hasta'       => $uSliceEmit['hasta'],
                                         'fecha_vencimiento' => $resUmb['fecha_vencimiento'] ?? null,
                                         'monto_total'       => $resUmb['monto_total'],
                                     ],
@@ -299,34 +296,40 @@ if (!function_exists('starfi_run_waba_billing_cycle')) {
                         'POR_VENCER'
                     );
 
-                    // Marcar aviso pre-vencimiento procesado y registrar auditoría
-                    $stmtMarkPx = $con->prepare(
-                        "UPDATE waba_ordenes_cobro
-                         SET aviso_por_vencer_enviado = 1,
-                             fecha_aviso_por_vencer = NOW(),
-                             notificacion_enviada = COALESCE(notificacion_enviada, 0) + ?
-                         WHERE id = ?"
-                    );
-                    if ($stmtMarkPx) {
-                        $stmtMarkPx->bind_param('ii', $enviadoAviso, $idOrdPx);
-                        @$stmtMarkPx->execute();
-                        $stmtMarkPx->close();
-                    }
-                    $summary['avisos_por_vencer']++;
+                    // Marcar aviso_por_vencer_enviado = 1 ÚNICAMENTE cuando $enviadoAviso > 0 (permite reintentos ante fallos transitorios)
+                    if ($enviadoAviso > 0) {
+                        $stmtMarkPx = $con->prepare(
+                            "UPDATE waba_ordenes_cobro
+                             SET aviso_por_vencer_enviado = 1,
+                                 fecha_aviso_por_vencer = NOW(),
+                                 notificacion_enviada = COALESCE(notificacion_enviada, 0) + ?
+                             WHERE id = ?"
+                        );
+                        if ($stmtMarkPx) {
+                            $stmtMarkPx->bind_param('ii', $enviadoAviso, $idOrdPx);
+                            @$stmtMarkPx->execute();
+                            $stmtMarkPx->close();
+                        }
+                        $summary['avisos_por_vencer']++;
 
-                    registrar_auditoria(
-                        'waba_ordenes',
-                        'AVISO_ORDEN_POR_VENCER',
-                        "Aviso preventivo de vencimiento procesado para orden #{$idOrdPx} en {$nomSede} (vence {$vencPx})",
-                        ['id_orden' => $idOrdPx, 'aviso_por_vencer_enviado' => 0],
-                        ['id_orden' => $idOrdPx, 'aviso_por_vencer_enviado' => 1, 'fecha_vencimiento' => $vencPx, 'notificado' => $enviadoAviso],
-                        $con,
-                        null,
-                        $idSede
-                    );
+                        registrar_auditoria(
+                            'waba_ordenes',
+                            'AVISO_ORDEN_POR_VENCER',
+                            "Aviso preventivo de vencimiento enviado para orden #{$idOrdPx} en {$nomSede} (vence {$vencPx})",
+                            ['id_orden' => $idOrdPx, 'aviso_por_vencer_enviado' => 0],
+                            ['id_orden' => $idOrdPx, 'aviso_por_vencer_enviado' => 1, 'fecha_vencimiento' => $vencPx, 'notificado' => $enviadoAviso],
+                            $con,
+                            null,
+                            $idSede
+                        );
 
-                    if ($verbose) {
-                        echo " - [AVISO POR VENCER] Orden #{$idOrdPx} (vence {$vencPx}) notificada al gerente.\n";
+                        if ($verbose) {
+                            echo " - [AVISO POR VENCER] Orden #{$idOrdPx} (vence {$vencPx}) notificada al gerente.\n";
+                        }
+                    } else {
+                        if ($verbose) {
+                            echo " - [AVISO PENDIENTE REINTENTO] Orden #{$idOrdPx} sin destinatarios entregados; se reintentará en el próximo ciclo.\n";
+                        }
                     }
                 }
             }

@@ -8,6 +8,8 @@
 date_default_timezone_set('America/Caracas');
 
 require_once __DIR__ . '/includes/libs/pdf/fpdf.php';
+require_once __DIR__ . '/core/crm_sprint2_helper.php';
+require_once __DIR__ . '/core/services/WabaBillingGuardService.php';
 
 if (!function_exists('starfi_pdf_txt')) {
     /**
@@ -101,7 +103,7 @@ if (!function_exists('starfi_resolve_pdf_embeddable_image')) {
                     imagefilledrectangle($canvas, 0, 0, $w, $h, $white);
                     imagealphablending($canvas, true);
                     imagecopyresampled($canvas, $im, 0, 0, 0, 0, $w, $h, $srcW, $srcH);
-                    imageinterlace($canvas, false);
+                    @imageinterlace($canvas, PHP_VERSION_ID >= 80000 ? false : 0);
                     $tmpPng = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_waba_png_' . bin2hex(random_bytes(6)) . '.png';
                     if (@imagepng($canvas, $tmpPng, 6)) {
                         imagedestroy($im);
@@ -125,7 +127,7 @@ if (!function_exists('starfi_resolve_pdf_embeddable_image')) {
                     $h = max(1, imagesy($imJ));
                     $canvas = imagecreatetruecolor($w, $h);
                     imagecopy($canvas, $imJ, 0, 0, 0, 0, $w, $h);
-                    imageinterlace($canvas, false);
+                    @imageinterlace($canvas, PHP_VERSION_ID >= 80000 ? false : 0);
                     $tmpJpg = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_waba_cmyk_' . bin2hex(random_bytes(6)) . '.jpg';
                     if (@imagejpeg($canvas, $tmpJpg, 92)) {
                         imagedestroy($imJ);
@@ -187,12 +189,16 @@ if (!class_exists('StarfiOrdenWabaPDF')) {
             $topY  = 10;
             $infoStartY = $topY;
 
-            // Encabezado Superior Izquierdo: Logo corporativo del cliente (X = 12, Y = 10, alto = 16)
+            // Encabezado Superior Izquierdo: Logo corporativo del cliente acotado a maxW = 65 mm x maxH = 16 mm
             $logoRenderedOk = false;
             if ($this->clientLogoPath !== '' && is_file($this->clientLogoPath)) {
                 try {
-                    $this->Image($this->clientLogoPath, 12, 10, 0, 16, $this->clientLogoType);
-                    $infoStartY = 27.5;
+                    $szLogo = @getimagesize($this->clientLogoPath);
+                    $lwPx = (is_array($szLogo) && !empty($szLogo[0])) ? (float)$szLogo[0] : 160.0;
+                    $lhPx = (is_array($szLogo) && !empty($szLogo[1])) ? (float)$szLogo[1] : 48.0;
+                    $fitLogo = starfi_fit_pdf_box($lwPx, $lhPx, 65.0, 16.0);
+                    $this->Image($this->clientLogoPath, 12, 10, $fitLogo['w'], $fitLogo['h'], $this->clientLogoType);
+                    $infoStartY = max(21.5, 10.0 + $fitLogo['h'] + 2.0);
                     $logoRenderedOk = true;
                 } catch (Throwable $eLogo) {
                     $logoRenderedOk = false;
@@ -315,7 +321,7 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
      * Consolida y normaliza todos los datos comerciales, fiscales y de líneas de cobro
      * ocultando el costo base Meta y el margen administrativo (integrados en el precio unitario final).
      */
-    function starfi_prepare_waba_order_view_model(array $o, array $sede, array $emp_base, array $perfil_emp, array $detalles): array {
+    function starfi_prepare_waba_order_view_model(array $o, array $sede, array $emp_base, array $perfil_emp, array $detalles, ?array $sedeBillingCfg = null): array {
         $id_orden             = intval($o['id'] ?? 0);
         $id_sede_orden        = intval($o['id_sede'] ?? 0);
         $mensajes_totales_ord = intval($o['mensajes_totales'] ?? ($o['total_mensajes'] ?? 0));
@@ -420,22 +426,24 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
             ];
         }
 
+        $diasGraciaCfg = isset($sedeBillingCfg['dias_gracia']) ? max(0, intval($sedeBillingCfg['dias_gracia'])) : 5;
+        $diasAvisoCfg  = isset($sedeBillingCfg['dias_aviso_previo']) ? max(1, intval($sedeBillingCfg['dias_aviso_previo'])) : 2;
         $fecha_emision_raw = $o['fecha_emision'] ?? ($o['created_at'] ?? date('Y-m-d'));
         $fecha_emision     = date('Y-m-d', strtotime((string)$fecha_emision_raw));
-        $fecha_vencimiento = !empty($o['fecha_vencimiento'])
+        $fecha_vencimiento = (!empty($o['fecha_vencimiento']) && strtotime((string)$o['fecha_vencimiento']))
             ? date('Y-m-d', strtotime((string)$o['fecha_vencimiento']))
-            : date('Y-m-d', strtotime($fecha_emision . ' + 5 days'));
+            : date('Y-m-d', strtotime($fecha_emision . ' + ' . $diasGraciaCfg . ' days'));
         $codigo_documento  = !empty($o['codigo_orden'])
             ? (string)$o['codigo_orden']
             : ('NC-' . date('Y', strtotime($fecha_emision)) . '-' . str_pad((string)$id_orden, 4, '0', STR_PAD_LEFT));
 
         $cliente_nombre_comercial = trim((string)(
             $perfil_emp['nombre_comercial']
-            ?? ($emp_base['nombre_comercial'] ?? ($perfil_emp['razon_social'] ?? ($sede['nombre_sede'] ?? 'Empresa Cliente')))
+            ?? ($perfil_emp['razon_social'] ?? ($sede['nombre_sede'] ?? ($emp_base['nombre_comercial'] ?? 'Empresa Cliente')))
         ));
         $cliente_razon_social = trim((string)(
             $perfil_emp['razon_social']
-            ?? ($emp_base['razon_social'] ?? $cliente_nombre_comercial)
+            ?? ($sede['razon_social'] ?? ($sede['nombre_sede'] ?? ($emp_base['razon_social'] ?? $cliente_nombre_comercial)))
         ));
         $cliente_rif_raw = trim((string)($perfil_emp['rif'] ?? ($sede['rif'] ?? ($sede['rif_sede'] ?? ($emp_base['documento_identidad'] ?? 'N/A')))));
         if (!empty($perfil_emp['letra']) && $cliente_rif_raw !== '' && strpos($cliente_rif_raw, '-') === false) {
@@ -504,9 +512,20 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
             $estado_rgb   = [2, 132, 199];
             $texto_estado = 'PAGADA (PEND. REVISIÓN)';
         } elseif ($estado_orden === 'PENDIENTE') {
-            $color_estado = '#c53030';
-            $estado_rgb   = [197, 48, 48];
-            $texto_estado = ($fecha_vencimiento < date('Y-m-d')) ? 'PENDIENTE (VENCIDA)' : 'PENDIENTE DE PAGO';
+            $hoyDocYmd = date('Y-m-d');
+            if ($fecha_vencimiento < $hoyDocYmd) {
+                $color_estado = '#c53030';
+                $estado_rgb   = [197, 48, 48];
+                $texto_estado = 'PENDIENTE (VENCIDA)';
+            } elseif ($fecha_vencimiento <= date('Y-m-d', strtotime($hoyDocYmd . ' + ' . $diasAvisoCfg . ' days'))) {
+                $color_estado = '#d97706';
+                $estado_rgb   = [217, 119, 6];
+                $texto_estado = 'PENDIENTE (POR VENCER)';
+            } else {
+                $color_estado = '#c53030';
+                $estado_rgb   = [197, 48, 48];
+                $texto_estado = 'PENDIENTE DE PAGO';
+            }
         }
 
         $nombre_sede_lbl = (string)($sede['nombre_sede'] ?? ('Sede #' . $id_sede_orden));
@@ -814,7 +833,13 @@ if (!function_exists('starfi_create_waba_order_fpdf')) {
 
             if ($compImgResolved['path'] !== '' && is_file($compImgResolved['path'])) {
                 try {
-                    $pdf->Image($compImgResolved['path'], 156, $payY + 4, 0, 32, $compImgResolved['type']);
+                    $szComp = @getimagesize($compImgResolved['path']);
+                    $cwPx = (is_array($szComp) && !empty($szComp[0])) ? (float)$szComp[0] : 160.0;
+                    $chPx = (is_array($szComp) && !empty($szComp[1])) ? (float)$szComp[1] : 120.0;
+                    $fitComp = starfi_fit_pdf_box($cwPx, $chPx, 38.0, 32.0);
+                    $compX = 156.0 + max(0.0, (38.0 - $fitComp['w']) / 2.0);
+                    $compY = ($payY + 4.0) + max(0.0, (32.0 - $fitComp['h']) / 2.0);
+                    $pdf->Image($compImgResolved['path'], $compX, $compY, $fitComp['w'], $fitComp['h'], $compImgResolved['type']);
                 } catch (Throwable $eComp) {
                     // Continuar sin interrumpir si el adjunto presenta compresión no estándar
                 }
@@ -857,10 +882,16 @@ if (!function_exists('starfi_build_waba_order_pdf_binary')) {
     /**
      * Genera y devuelve el binario PDF (%PDF-1.x) en memoria para una orden de cobro WABA.
      */
-    function starfi_build_waba_order_pdf_binary($con, array $o, array $sede, array $emp_base, array $perfil_emp, array $detalles): string {
+    function starfi_build_waba_order_pdf_binary($con, array $o, array $sede, array $emp_base, array $perfil_emp, array $detalles, ?array $sedeBillingCfg = null): string {
         $tempFiles = [];
         try {
-            $vm  = starfi_prepare_waba_order_view_model($o, $sede, $emp_base, $perfil_emp, $detalles);
+            if ($sedeBillingCfg === null && ($con instanceof mysqli)) {
+                $idSedeOrd = intval($o['id_sede'] ?? ($sede['id'] ?? 0));
+                if ($idSedeOrd > 0 && class_exists('WabaBillingGuardService')) {
+                    $sedeBillingCfg = WabaBillingGuardService::getSedeBillingConfig($con, $idSedeOrd);
+                }
+            }
+            $vm  = starfi_prepare_waba_order_view_model($o, $sede, $emp_base, $perfil_emp, $detalles, $sedeBillingCfg);
             $pdf = starfi_create_waba_order_fpdf($vm, $tempFiles);
             return (string)$pdf->Output('S');
         } finally {
@@ -935,17 +966,19 @@ if ($stmtSede) {
     $stmtSede->close();
 }
 
-// 3. Consultar perfil corporativo del cliente (empresa_perfil y empresas) vía mysqli_prepare()
-$id_empresa_orden = max(1, intval($sede['id_empresa'] ?? 1));
+// 3. Consultar perfil corporativo ESTRICTAMENTE aislado por sede (QA-BUG-CRM7-02: 0 cruce de RIF/logo entre sedes)
+$id_empresa_sede = intval($sede['id_empresa'] ?? 0);
 $emp_base = [];
-$stmtEmp = @$con->prepare("SELECT * FROM empresas WHERE id = ? LIMIT 1");
-if ($stmtEmp) {
-    $stmtEmp->bind_param("i", $id_empresa_orden);
-    if ($stmtEmp->execute()) {
-        $resEmp = $stmtEmp->get_result();
-        $emp_base = ($resEmp && $resEmp->num_rows > 0) ? $resEmp->fetch_assoc() : [];
+if ($id_empresa_sede > 0) {
+    $stmtEmp = @$con->prepare("SELECT * FROM empresas WHERE id = ? LIMIT 1");
+    if ($stmtEmp) {
+        $stmtEmp->bind_param("i", $id_empresa_sede);
+        if ($stmtEmp->execute()) {
+            $resEmp = $stmtEmp->get_result();
+            $emp_base = ($resEmp && $resEmp->num_rows > 0) ? $resEmp->fetch_assoc() : [];
+        }
+        $stmtEmp->close();
     }
-    $stmtEmp->close();
 }
 
 $perfil_emp = [];
@@ -959,34 +992,27 @@ if ($resPerfilCols && $resPerfilCols->execute()) {
     $resPerfilCols->close();
 }
 
-if (!empty($empPerfilCols)) {
-    if (isset($empPerfilCols['id_sede'])) {
-        $stmtProf = $con->prepare("SELECT * FROM empresa_perfil WHERE id_sede = ? OR id = ? ORDER BY (id_sede = ?) DESC, id ASC LIMIT 1");
-        if ($stmtProf) {
-            $stmtProf->bind_param("iii", $id_sede_orden, $id_empresa_orden, $id_sede_orden);
-            $stmtProf->execute();
-            $resProf = $stmtProf->get_result();
-            $perfil_emp = ($resProf && $resProf->num_rows > 0) ? $resProf->fetch_assoc() : [];
-            $stmtProf->close();
-        }
-    } elseif (isset($empPerfilCols['id_empresa'])) {
-        $stmtProf = $con->prepare("SELECT * FROM empresa_perfil WHERE id_empresa = ? ORDER BY id ASC LIMIT 1");
-        if ($stmtProf) {
-            $stmtProf->bind_param("i", $id_empresa_orden);
-            $stmtProf->execute();
-            $resProf = $stmtProf->get_result();
-            $perfil_emp = ($resProf && $resProf->num_rows > 0) ? $resProf->fetch_assoc() : [];
-            $stmtProf->close();
-        }
-    } else {
-        $stmtProf = $con->prepare("SELECT * FROM empresa_perfil ORDER BY id ASC LIMIT 1");
-        if ($stmtProf) {
-            $stmtProf->execute();
-            $resProf = $stmtProf->get_result();
-            $perfil_emp = ($resProf && $resProf->num_rows > 0) ? $resProf->fetch_assoc() : [];
-            $stmtProf->close();
-        }
+if (!empty($empPerfilCols) && isset($empPerfilCols['id_sede']) && $id_sede_orden > 0) {
+    $stmtProf = $con->prepare("SELECT * FROM empresa_perfil WHERE id_sede = ? ORDER BY id ASC LIMIT 1");
+    if ($stmtProf) {
+        $stmtProf->bind_param("i", $id_sede_orden);
+        $stmtProf->execute();
+        $resProf = $stmtProf->get_result();
+        $perfil_emp = ($resProf && $resProf->num_rows > 0) ? $resProf->fetch_assoc() : [];
+        $stmtProf->close();
     }
+}
+
+if (empty($perfil_emp)) {
+    $perfil_emp = [
+        'nombre_comercial'   => (string)($sede['nombre_sede'] ?? ('Sede #' . $id_sede_orden)),
+        'razon_social'       => (string)($sede['razon_social'] ?? ($sede['nombre_sede'] ?? ('Sede #' . $id_sede_orden))),
+        'rif'                => (string)($sede['rif'] ?? ($sede['rif_sede'] ?? 'N/A')),
+        'direccion_fiscal'   => (string)($sede['direccion'] ?? ''),
+        'telefono'           => (string)($sede['gerente_telefono'] ?? ($sede['telefono'] ?? '')),
+        'correo_corporativo' => (string)($sede['gerente_email'] ?? ($sede['correo_notificaciones'] ?? ($sede['email'] ?? ''))),
+        'logo_ruta'          => '',
+    ];
 }
 
 // 4. Obtener detalles de la orden vía mysqli_prepare()
@@ -1002,7 +1028,8 @@ if ($stmtDet) {
     $stmtDet->close();
 }
 
-$vm = starfi_prepare_waba_order_view_model($o, $sede, $emp_base, $perfil_emp, $detalles);
+$sedeBillingCfg = WabaBillingGuardService::getSedeBillingConfig($con, $id_sede_orden);
+$vm = starfi_prepare_waba_order_view_model($o, $sede, $emp_base, $perfil_emp, $detalles, $sedeBillingCfg);
 
 // 5. Salida binaria PDF por defecto vía FPDF 1.85
 if (($_GET['format'] ?? '') !== 'html') {

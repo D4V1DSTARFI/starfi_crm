@@ -396,7 +396,7 @@ function loadAnalytics() {
                     templatesLoaded = true;
                 }
 
-                procesarYGraficar(res.data || {}, desde, hasta, idPlantilla, res.tarifa_config, res.local_audit);
+                procesarYGraficar(res.data || {}, desde, hasta, idPlantilla, res.commercial_summary || null, res.local_audit);
             } else {
                 Swal.fire('Error', (res && res.message) ? String(res.message) : 'Error desconocido', 'error');
                 $('#contentData').show();
@@ -412,26 +412,8 @@ function loadAnalytics() {
     });
 }
 
-function procesarYGraficar(data, desde, hasta, idPlantilla, tarifaConfig, localAudit) {
-    let mktCost = 0, utilCost = 0, authCost = 0, servCost = 0;
+function procesarYGraficar(data, desde, hasta, idPlantilla, commercialSummary, localAudit) {
     let mktCount = 0, utilCount = 0, authCount = 0, servCount = 0;
-
-    if (data.pricing_analytics && Array.isArray(data.pricing_analytics.data)) {
-        const pricing = (data.pricing_analytics.data[0] && Array.isArray(data.pricing_analytics.data[0].data_points))
-            ? data.pricing_analytics.data[0].data_points
-            : [];
-        pricing.forEach(function (dp) {
-            if (dp.cost) {
-                const c = parseFloat(dp.cost) || 0;
-                const cat = String(dp.pricing_category || dp.category || dp.conversation_category || '').toUpperCase();
-                if (cat === 'MARKETING') mktCost += c;
-                else if (cat === 'UTILITY') utilCost += c;
-                else if (cat === 'AUTHENTICATION') authCost += c;
-                else if (cat === 'SERVICE') servCost += c;
-                else mktCost += c;
-            }
-        });
-    }
 
     if (data.conversation_analytics && Array.isArray(data.conversation_analytics.data)) {
         const convs = (data.conversation_analytics.data[0] && Array.isArray(data.conversation_analytics.data[0].data_points))
@@ -505,49 +487,23 @@ function procesarYGraficar(data, desde, hasta, idPlantilla, tarifaConfig, localA
             authCount = Math.max(authCount, localAudit.por_categoria.AUTHENTICATION || 0);
             servCount = Math.max(servCount, localAudit.por_categoria.SERVICE || 0);
         }
-
-        if (localAudit.costo_local_por_categoria) {
-            mktCost = Math.max(mktCost, parseFloat(localAudit.costo_local_por_categoria.MARKETING || 0));
-            utilCost = Math.max(utilCost, parseFloat(localAudit.costo_local_por_categoria.UTILITY || 0));
-            authCost = Math.max(authCost, parseFloat(localAudit.costo_local_por_categoria.AUTHENTICATION || 0));
-            servCost = Math.max(servCost, parseFloat(localAudit.costo_local_por_categoria.SERVICE || 0));
-        }
     }
 
-    const totalCost = mktCost + utilCost + authCost + servCost;
-    const valorTarifa = parseFloat(tarifaConfig ? tarifaConfig.valor : 10.00) || 0;
-    const tipoTarifa = tarifaConfig ? tarifaConfig.tipo_tarifa : 'PORCENTAJE';
-
-    let factorMarkup = 1.10;
-    if (tipoTarifa === 'PORCENTAJE') {
-        factorMarkup = 1 + (valorTarifa / 100);
-    } else if (tipoTarifa === 'PORCENTAJE_VOLUMEN') {
-        const p = enviados > 1000 ? (valorTarifa / 2) : valorTarifa;
-        factorMarkup = 1 + (p / 100);
-    }
-
-    let costoFinalFacturado = totalCost * factorMarkup;
-    let mktCargoFinal = mktCost * factorMarkup;
-    let utilCargoFinal = utilCost * factorMarkup;
-    let authCargoFinal = authCost * factorMarkup;
-    let servCargoFinal = servCost * factorMarkup;
-
-    if (tipoTarifa === 'FIJA' && enviados > 0) {
-        const margenFijo = enviados * valorTarifa;
-        costoFinalFacturado = totalCost + margenFijo;
-        const ratioFijo = totalCost > 0 ? (costoFinalFacturado / totalCost) : 1;
-        mktCargoFinal = mktCost * ratioFijo;
-        utilCargoFinal = utilCost * ratioFijo;
-        authCargoFinal = authCost * ratioFijo;
-        servCargoFinal = servCost * ratioFijo;
-    }
+    const catCargos = (commercialSummary && commercialSummary.por_categoria) ? commercialSummary.por_categoria : {};
+    let mktCargoFinal = parseFloat(catCargos.MARKETING || 0) || 0;
+    let utilCargoFinal = parseFloat(catCargos.UTILITY || 0) || 0;
+    let authCargoFinal = parseFloat(catCargos.AUTHENTICATION || 0) || 0;
+    let servCargoFinal = parseFloat(catCargos.SERVICE || 0) || 0;
+    let costoFinalFacturado = commercialSummary && typeof commercialSummary.total_final_usd !== 'undefined'
+        ? (parseFloat(commercialSummary.total_final_usd) || 0)
+        : (mktCargoFinal + utilCargoFinal + authCargoFinal + servCargoFinal);
 
     let totalEntregadosCat = mktCount + utilCount + authCount + servCount;
     if (totalEntregadosCat === 0 && entregados > 0) {
         mktCount = entregados;
         totalEntregadosCat = entregados;
     }
-    if (mktCost === 0 && utilCost === 0 && authCost === 0 && servCost === 0 && totalCost > 0) {
+    if (mktCargoFinal === 0 && utilCargoFinal === 0 && authCargoFinal === 0 && servCargoFinal === 0 && costoFinalFacturado > 0) {
         mktCargoFinal = costoFinalFacturado;
     }
 

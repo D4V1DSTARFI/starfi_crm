@@ -3,6 +3,7 @@
 header('Content-Type: application/json; charset=utf-8');
 require_once __DIR__ . '/../../core/auth.php';
 require_once __DIR__ . '/../../core/audit.php';
+require_once __DIR__ . '/../../core/services/WabaBillingGuardService.php';
 requireAuth();
 requirePermission('configuracion');
 
@@ -1307,9 +1308,38 @@ switch ($action) {
 
         $row = cfg_fetch_one($con, "SELECT id_sede, meta_app_id, meta_token FROM lineas_whatsapp WHERE id = ? LIMIT 1", "i", [$id_api]);
         if ($row) {
-            if (!$es_master && intval($row['id_sede'] ?? 0) !== $user_sede) {
+            $id_sede_test = intval($row['id_sede'] ?? 0);
+            if (!$es_master && $id_sede_test !== $user_sede) {
                 cfg_deny_sede_scope();
             }
+
+            if ($id_sede_test > 0) {
+                $guardTest = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $id_sede_test);
+                if (!$guardTest['allowed']) {
+                    registrar_auditoria(
+                        'configuracion',
+                        'TEST_API_BLOQUEADO_MORA',
+                        "Prueba de API WhatsApp (#{$id_api}) bloqueada preventivamente por mora en sede #{$id_sede_test}",
+                        ['id_api' => $id_api, 'id_sede' => $id_sede_test],
+                        ['code' => 'SUSPENDIDA_POR_MORA', 'costo_meta_estimado' => 0.0000, 'es_pagado' => 0],
+                        $con,
+                        intval($agente['id'] ?? 0),
+                        $id_sede_test
+                    );
+                    echo json_encode([
+                        'status'              => 'error',
+                        'code'                => 'SUSPENDIDA_POR_MORA',
+                        'costo_estimado'      => 0.0000,
+                        'costo_meta_estimado' => 0.0000,
+                        'es_pagado'           => 0,
+                        'deuda_vencida_usd'   => $guardTest['deuda_vencida_usd'] ?? 0.0,
+                        'ordenes_vencidas'    => $guardTest['ordenes_vencidas'] ?? [],
+                        'message'             => $guardTest['message']
+                    ]);
+                    exit;
+                }
+            }
+
             $telefono_meta = $row['meta_app_id'];
             $token_meta = !empty($row['meta_token']) ? $row['meta_token'] : (defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '');
 
@@ -1328,6 +1358,7 @@ switch ($action) {
             $ch = curl_init($url);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
             curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
             curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 4);
             curl_setopt($ch, CURLOPT_TIMEOUT, 8);
             curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
@@ -1337,16 +1368,68 @@ switch ($action) {
             ]);
 
             $response = curl_exec($ch);
-            $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $http_code = intval(curl_getinfo($ch, CURLINFO_HTTP_CODE));
             curl_close($ch);
 
             $res_data = json_decode((string)$response, true);
 
-            if ($http_code == 200 || $http_code == 201) {
+            if (($http_code === 200 || $http_code === 201) && !isset($res_data['error'])) {
+                registrar_auditoria(
+                    'configuracion',
+                    'TEST_API_WHATSAPP',
+                    "Plantilla de prueba hello_world enviada exitosamente en línea #{$id_api}",
+                    ['id_api' => $id_api, 'id_sede' => $id_sede_test],
+                    ['status' => 'ENVIADO', 'http_code' => $http_code],
+                    $con,
+                    intval($agente['id'] ?? 0),
+                    $id_sede_test > 0 ? $id_sede_test : null
+                );
                 echo json_encode(['status' => 'success', 'message' => 'Plantilla de prueba enviada exitosamente.']);
             } else {
-                $err = $res_data['error']['message'] ?? 'Error desconocido';
-                echo json_encode(['status' => 'error', 'message' => 'Error de Meta: ' . $err]);
+                $err_code = intval($res_data['error']['code'] ?? $http_code);
+                $err_msg = (string)($res_data['error']['message'] ?? 'Error desconocido');
+                $err_details = (string)($res_data['error']['error_data']['details'] ?? '');
+                $err_full = $err_details !== '' ? ($err_msg . ' - ' . $err_details) : $err_msg;
+
+                if (WabaBillingGuardService::isMetaPaymentError($err_code, $err_full, is_array($res_data) ? $res_data : null)) {
+                    if ($id_sede_test > 0) {
+                        WabaBillingGuardService::handleMetaPaymentFailure(
+                            $con,
+                            $id_sede_test,
+                            0,
+                            'configuracion_test_api',
+                            $err_full,
+                            intval($agente['id'] ?? 0)
+                        );
+                    }
+                    registrar_auditoria(
+                        'configuracion',
+                        'TEST_API_FALLO_PAGO_131042',
+                        "Bloqueo financiero Meta (Error 131042) detectado en prueba de API #{$id_api}",
+                        ['id_api' => $id_api, 'id_sede' => $id_sede_test],
+                        ['code' => 'META_PAYMENT_ISSUE_131042', 'costo_meta_estimado' => 0.0000, 'es_pagado' => 0, 'detalle' => $err_full],
+                        $con,
+                        intval($agente['id'] ?? 0),
+                        $id_sede_test > 0 ? $id_sede_test : null
+                    );
+                    echo json_encode([
+                        'status'              => 'error',
+                        'code'                => 'META_PAYMENT_ISSUE_131042',
+                        'costo_estimado'      => 0.0000,
+                        'costo_meta_estimado' => 0.0000,
+                        'es_pagado'           => 0,
+                        'paused_campaign'     => ($id_sede_test > 0),
+                        'message'             => '🚨 Bloqueo financiero en Meta Cloud API (Error 131042): El método de pago de la cuenta WABA fue rechazado por Meta. Se fijó costo $0.0000 USD y se activó el escudo financiero de la sede. Detalle: ' . $err_full
+                    ]);
+                } else {
+                    echo json_encode([
+                        'status'              => 'error',
+                        'costo_estimado'      => 0.0000,
+                        'costo_meta_estimado' => 0.0000,
+                        'es_pagado'           => 0,
+                        'message'             => 'Error de Meta: ' . $err_full
+                    ]);
+                }
             }
         } else {
             echo json_encode(['status' => 'error', 'message' => 'API no encontrada.']);

@@ -18,8 +18,27 @@ date_default_timezone_set('America/Caracas');
 
 $root = str_replace('\\', '/', realpath(__DIR__ . '/../../..'));
 require_once $root . '/config/database.php';
+if (PHP_SAPI === 'cli' && (empty($env['DB_HOST']) || ($env['DB_USER'] ?? '') === 'your_db_user') && getenv('DB_HOST') === false) {
+    $cliHostResolved = '127.0.0.1';
+    $cliUserResolved = 'root';
+    $cliPassResolved = '';
+    $cliDbResolved   = (getenv('DB_NAME') !== false && getenv('DB_NAME') !== '') ? (string)getenv('DB_NAME') : 'starfi_crm';
+    foreach (['127.0.0.1', 'localhost'] as $candHostCli) {
+        $probeCli = @mysqli_connect($candHostCli, $cliUserResolved, $cliPassResolved, $cliDbResolved);
+        if ($probeCli) {
+            $cliHostResolved = $candHostCli;
+            @mysqli_close($probeCli);
+            break;
+        }
+    }
+    $env['DB_HOST'] = $cliHostResolved;
+    $env['DB_USER'] = $cliUserResolved;
+    $env['DB_PASS'] = $cliPassResolved;
+    $env['DB_NAME'] = $cliDbResolved;
+}
 require_once $root . '/core/crm_sprint2_helper.php';
 require_once $root . '/core/audit.php';
+require_once $root . '/core/services/QuickQuotePdfService.php';
 
 if (!defined('WABA_BILLING_LIB_ONLY')) {
     define('WABA_BILLING_LIB_ONLY', true);
@@ -274,6 +293,7 @@ $requiredRbac = [
     'modules/pipeline/back_pipeline.php'                   => ['perm' => 'pipeline',           'audit' => true],
     'modules/gestion_roles/back_gestion_roles.php'         => ['perm' => 'gestion_roles',      'audit' => true],
     'modules/campanas/back_campanas.php'                   => ['perm' => 'campanas',           'audit' => true],
+    'modules/manuales/back_manuales.php'                   => ['perm' => 'manuales',           'audit' => true],
 ];
 foreach ($requiredRbac as $relPath => $meta) {
     $src = (string)file_get_contents($root . '/' . $relPath);
@@ -419,7 +439,7 @@ qa_check("100% de los formularios <form> incluyen autocomplete=\"off\" (CHK-UIX-
 qa_check("0 rutas quemadas '/starfi_crm/...' ni logo_1784639274_107.png (QA-BUG-CRM2-12)", empty($hardcodedPath), implode(', ', $hardcodedPath));
 
 $mvcCapsules = [
-    'bandeja', 'pipeline', 'campanas', 'configuracion', 'directorio',
+    'bandeja', 'pipeline', 'campanas', 'manuales', 'configuracion', 'directorio',
     'dashboard', 'waba_ordenes', 'whatsapp_analytics', 'buzon_correos',
     'gestor_bots', 'gestion_roles', 'gestion_usuarios', 'perfil_empresa',
 ];
@@ -1670,41 +1690,202 @@ if ($con) {
             $dispatchAfterPay['allowed'] === true
         );
 
-        // 4. Prueba de regresión imprimir_orden_waba.php con PNG entrelazado (Adam7) real en logo de empresa
-        $interlacedLogoTmp = $root . '/uploads/empresa/qa_interlaced_test_' . bin2hex(random_bytes(4)) . '.png';
+        // 4. Prueba de regresión imprimir_orden_waba.php + QuickQuotePdfService con PNG entrelazado (Adam7) real y Zero-Footprint en disco
+        $upEmpDir = $root . '/uploads/empresa';
+        $hadUpEmpDir = is_dir($upEmpDir);
+        $interlacedLogoTmp = $upEmpDir . '/qa_interlaced_test_' . bin2hex(random_bytes(4)) . '.png';
         $hasInterlacedPdfOk = false;
+        $hasQuickQuoteInterlacedOk = false;
         if (function_exists('imagecreatetruecolor') && function_exists('imagepng')) {
-            if (!is_dir(dirname($interlacedLogoTmp))) {
-                @mkdir(dirname($interlacedLogoTmp), 0755, true);
-            }
-            $imIl = imagecreatetruecolor(120, 40);
-            $bgIl = imagecolorallocate($imIl, 30, 64, 175);
-            imagefilledrectangle($imIl, 0, 0, 120, 40, $bgIl);
-            imageinterlace($imIl, true);
-            imagepng($imIl, $interlacedLogoTmp);
-            imagedestroy($imIl);
+            try {
+                if (!$hadUpEmpDir) {
+                    @mkdir($upEmpDir, 0755, true);
+                }
+                $imIl = imagecreatetruecolor(120, 40);
+                $bgIl = imagecolorallocate($imIl, 30, 64, 175);
+                imagefilledrectangle($imIl, 0, 0, 120, 40, $bgIl);
+                @imageinterlace($imIl, PHP_VERSION_ID >= 80000 ? true : 1);
+                imagepng($imIl, $interlacedLogoTmp);
+                imagedestroy($imIl);
 
-            $relIl = 'uploads/empresa/' . basename($interlacedLogoTmp);
-            $pdfIlBin = starfi_build_waba_order_pdf_binary(
-                $con,
-                $ordenes9953[0],
-                ['id' => 9953, 'nombre_sede' => 'QA Sede WABA Dual', 'gerente_nombre' => 'Gerente QA'],
-                ['nombre_comercial' => 'Empresa QA'],
-                ['nombre_comercial' => 'Empresa QA', 'razon_social' => 'Empresa QA C.A.', 'rif' => 'J-12345678-9', 'logo_ruta' => $relIl],
-                []
-            );
-            @unlink($interlacedLogoTmp);
-            $hasInterlacedPdfOk = (substr($pdfIlBin, 0, 5) === '%PDF-' && strlen($pdfIlBin) > 1500);
+                $relIl = 'uploads/empresa/' . basename($interlacedLogoTmp);
+                $pdfIlBin = starfi_build_waba_order_pdf_binary(
+                    $con,
+                    $ordenes9953[0],
+                    ['id' => 9953, 'nombre_sede' => 'QA Sede WABA Dual', 'gerente_nombre' => 'Gerente QA'],
+                    ['nombre_comercial' => 'Empresa QA'],
+                    ['nombre_comercial' => 'Empresa QA', 'razon_social' => 'Empresa QA C.A.', 'rif' => 'J-12345678-9', 'logo_ruta' => $relIl],
+                    []
+                );
+                $hasInterlacedPdfOk = (substr($pdfIlBin, 0, 5) === '%PDF-' && strlen($pdfIlBin) > 1500);
+
+                $qqBin = QuickQuotePdfService::renderQuotePdfBinary(
+                    [
+                        'id_empresa'     => 1,
+                        'id_sede'        => 9953,
+                        'empresa_nombre' => 'QA Sede WABA Dual',
+                        'nombre_sede'    => 'QA Sede WABA Dual',
+                        'rif'            => 'J-12345678-9',
+                        'direccion'      => 'Av. Principal QA',
+                        'telefono_sede'  => '584140009953',
+                        'asesor_nombre'  => 'Asesor QA',
+                        'logo_abs'       => $interlacedLogoTmp,
+                    ],
+                    ['nombre' => 'Cliente QA', 'telefono' => '584141112233'],
+                    ['codigo' => 'COT-S9953-QA01', 'fecha' => '2026-12-04', 'vigencia_dias' => 7, 'notas' => 'Prueba PNG Adam7'],
+                    [
+                        'items'        => [['descripcion' => 'Plan Fibra QA', 'cantidad' => 1, 'precio_unit' => 50.0, 'subtotal' => 50.0]],
+                        'subtotal_usd' => 50.0,
+                        'iva_pct'      => 0.0,
+                        'iva_usd'      => 0.0,
+                        'total_usd'    => 50.0,
+                    ]
+                );
+                $hasQuickQuoteInterlacedOk = (substr($qqBin, 0, 5) === '%PDF-' && strlen($qqBin) > 1500);
+            } finally {
+                if (is_file($interlacedLogoTmp)) {
+                    @unlink($interlacedLogoTmp);
+                }
+                if (!$hadUpEmpDir && is_dir($upEmpDir)) {
+                    @rmdir($upEmpDir);
+                }
+            }
         } else {
             $hasInterlacedPdfOk = true;
+            $hasQuickQuoteInterlacedOk = true;
         }
-        qa_check("[OT1-06] imprimir_orden_waba.php convierte PNG entrelazado (Adam7) en memoria sin lanzar HTTP 500 en FPDF", $hasInterlacedPdfOk);
+        qa_check("[OT1-06] imprimir_orden_waba.php convierte PNG entrelazado (Adam7) en memoria sin lanzar HTTP 500 en FPDF", $hasInterlacedPdfOk && ($hadUpEmpDir === is_dir($upEmpDir)));
+        qa_check("[CRM7-06a] QuickQuotePdfService renderiza PDF válido con logo PNG entrelazado (Adam7) sin RuntimeException y 0 residuos en disco", $hasQuickQuoteInterlacedOk && ($hadUpEmpDir === is_dir($upEmpDir)));
+
+        // 5. Regresiones OT-QA-CRM-2026-1204-08 (QA-BUG-CRM7-01 .. QA-BUG-CRM7-06)
+        // [CRM7-01a] Hueco previo a orden parcial posterior ([PROOF-A1])
+        $con->query("INSERT INTO sedes (id, id_empresa, nombre_sede, estado, gerente_nombre, gerente_email, pref_not_cobro) VALUES (9954, 1, 'QA Sede Slices Nov', 'ACTIVO', 'Gerente 9954', '', 'EMAIL')");
+        $con->query("INSERT INTO lineas_whatsapp (id_sede, descripcion, numero_telefono, meta_app_id, id_negocio, meta_token, estado) VALUES (9954, 'Línea QA 9954', '584149995454', 'phone_qa_9954', 'waba_qa_9954', 'tok_qa_9954', 'ACTIVO')");
+        $lin9954 = (int)$con->insert_id;
+        $con->query("INSERT INTO clientes_contactos (id_empresa, id_sede, numero_whatsapp, nombre, fecha_registro) VALUES (1, 9954, '584129995454', 'Cliente QA 9954', NOW())");
+        $cli9954 = (int)$con->insert_id;
+        $con->query("INSERT INTO conversaciones (id_linea, id_cliente, estado, fecha_inicio) VALUES ($lin9954, $cli9954, 'ATENDIENDO', NOW())");
+        $conv9954 = (int)$con->insert_id;
+        $con->query("INSERT INTO waba_tarifas_sede (id_sede, tipo_tarifa, valor, limite_facturacion, ciclo_corte, dia_corte, dias_gracia, dias_aviso_previo, bloqueo_mora_activo) VALUES (9954, 'PORCENTAJE', 0.0000, 50.00, 'SOLO_UMBRAL', 1, 60, 5, 1)");
+        $con->query("INSERT INTO mensajes_y_eventos (id_conversacion, id_mensaje_meta, tipo, origen, contenido, estado_envio, categoria_meta, es_pagado, costo_meta_estimado, timestamp) VALUES ($conv9954, 'wamid.qa_nov_gap_15', 'TEXTO', 'API_TRANSACCIONAL', 'Gap Nov', 'ENTREGADO', 'MARKETING', 1, 15.0000, '2026-11-10 11:00:00')");
+        $con->query("INSERT INTO mensajes_y_eventos (id_conversacion, id_mensaje_meta, tipo, origen, contenido, estado_envio, categoria_meta, es_pagado, costo_meta_estimado, timestamp) VALUES ($conv9954, 'wamid.qa_nov_part_10', 'TEXTO', 'API_TRANSACCIONAL', 'Parcial Nov', 'ENTREGADO', 'MARKETING', 1, 10.0000, '2026-11-25 11:00:00')");
+        $emitPart = emitir_orden_sede($con, 9954, '2026-11-20', '2026-11-30', null, 'MANUAL', '2026-11-30');
+        $idOrd9954Partial = intval($emitPart['id_orden'] ?? 0);
+
+        $slicesNov = WabaBillingGuardService::resolveUnbilledSlices($con, 9954, '2026-11-01', '2026-11-30');
+        qa_check("[CRM7-01a] resolveUnbilledSlices() recupera hueco previo 2026-11-01..2026-11-19 ante orden parcial 2026-11-20..2026-11-30 (0 pérdida de consumo)",
+            $idOrd9954Partial > 0 &&
+            count($slicesNov) === 1 &&
+            ($slicesNov[0]['desde'] ?? '') === '2026-11-01' &&
+            ($slicesNov[0]['hasta'] ?? '') === '2026-11-19'
+        );
+
+        // [CRM7-01b] SOLO_UMBRAL cruzando cambio de mes con ultima_hasta NULL ([PROOF-A2])
+        $con->query("DELETE FROM waba_ordenes_detalles WHERE id_orden = $idOrd9954Partial");
+        $con->query("DELETE FROM waba_ordenes_cobro WHERE id = $idOrd9954Partial");
+        $con->query("INSERT INTO mensajes_y_eventos (id_conversacion, id_mensaje_meta, tipo, origen, contenido, estado_envio, categoria_meta, es_pagado, costo_meta_estimado, timestamp) VALUES ($conv9954, 'wamid.qa_nov30_umb_55', 'TEXTO', 'API_TRANSACCIONAL', 'Cierre Mes', 'ENTREGADO', 'MARKETING', 1, 55.0000, '2026-11-30 22:30:00')");
+        // Total base noviembre = 15 + 10 + 55 = $80.00 >= $50.00; al correr el 2026-12-01 DEBE emitir orden UMBRAL por $80.00
+        $runSoloUmbralDec1 = starfi_run_waba_billing_cycle($con, '2026-12-01', 9954, false);
+        $ord9954AfterDec1 = $con->query("SELECT * FROM waba_ordenes_cobro WHERE id_sede = 9954 ORDER BY id DESC LIMIT 1")->fetch_assoc();
+        $montoOrd9954 = floatval($ord9954AfterDec1['monto_total'] ?? ($ord9954AfterDec1['monto_total_usd'] ?? 0));
+        qa_check("[CRM7-01b] SOLO_UMBRAL al cambio de mes (2026-12-01) conserva consumo de noviembre ($80.00 >= $50.00) y emite orden sin borrar acumulado",
+            intval($runSoloUmbralDec1['ordenes_umbral'] ?? 0) === 1 &&
+            abs($montoOrd9954 - 80.00) < 0.01 &&
+            substr((string)($ord9954AfterDec1['fecha_desde'] ?? ''), 0, 10) === '2026-11-10' &&
+            substr((string)($ord9954AfterDec1['fecha_hasta'] ?? ''), 0, 10) === '2026-11-30'
+        );
+
+        // [CRM7-01c] Blindaje contra tarifas negativas ([PROOF-A3])
+        $con->query("UPDATE waba_tarifas_sede SET valor = -150.0000 WHERE id_sede = 9954");
+        $concNeg = conciliar_consumo_sede($con, 9954, '2026-11-01', '2026-11-30');
+        $con->query("UPDATE waba_tarifas_sede SET valor = 0.0000 WHERE id_sede = 9954");
+        $wabaBackSrc = (string)file_get_contents($root . '/modules/waba_ordenes/back_waba_ordenes.php');
+        $wabaModSrc  = (string)file_get_contents($root . '/modules/waba_ordenes/modals_waba_ordenes.php');
+        $waModSrc    = (string)file_get_contents($root . '/modules/whatsapp_analytics/modals_whatsapp_analytics.php');
+        qa_check("[CRM7-01c] conciliar_consumo_sede() impide totales negativos y save_sede_config exige valor >= 0 + tipo_tarifa válido + min=\"0\" en UI",
+            floatval($concNeg['margen'] ?? -1) >= 0.0 &&
+            floatval($concNeg['costo_final'] ?? 0) >= floatval($concNeg['costo_meta'] ?? 0) &&
+            strpos($wabaBackSrc, 'El valor de la tarifa no puede ser negativo') !== false &&
+            strpos($wabaModSrc, 'id="ordCfgValorTarifa" class="form-control" step="0.01" min="0"') !== false &&
+            strpos($waModSrc, 'id="configValorTarifa" class="form-control" step="0.01" min="0"') !== false
+        );
+
+        // [CRM7-02] Aislamiento RIF Multi-Sede + paridad dias_gracia (60d) + formato YYYY-MM-DD sin hora
+        $impSrc = (string)file_get_contents($root . '/imprimir_orden_waba.php');
+        $ordLegacySinVenc = [
+            'id'                => 99965,
+            'id_sede'           => 9954,
+            'codigo_orden'      => 'NC-2026-9965',
+            'fecha_desde'       => '2026-11-01',
+            'fecha_hasta'       => '2026-11-15',
+            'fecha_emision'     => date('Y-m-d', strtotime('-20 days')) . ' 17:55:12',
+            'fecha_vencimiento' => null,
+            'mensajes_totales'  => 10,
+            'costo_meta'        => 5.00,
+            'margen_ganancia'   => 0.50,
+            'monto_total'       => 5.50,
+            'estado'            => 'PENDIENTE',
+        ];
+        $cfg9954 = WabaBillingGuardService::getSedeBillingConfig($con, 9954); // dias_gracia = 60
+        $normRow60d = starfi_normalize_waba_order_row($ordLegacySinVenc, $con, $cfg9954);
+        $vmSedeAislada = starfi_prepare_waba_order_view_model(
+            $ordLegacySinVenc,
+            ['id' => 9954, 'nombre_sede' => 'CE SAN MARTIN QA', 'rif' => 'J-4110471156'],
+            [],
+            [
+                'nombre_comercial' => 'CE SAN MARTIN QA',
+                'razon_social'     => 'CE SAN MARTIN QA',
+                'rif'              => 'J-4110471156',
+                'logo_ruta'        => '',
+            ],
+            [],
+            $cfg9954
+        );
+        qa_check("[CRM7-02] imprimir_orden_waba.php erradica 'OR id = ?' (0 fuga RIF Sede 2) y alinea dias_gracia=60 entre tabla, recibo y WabaBillingGuardService",
+            strpos($impSrc, 'WHERE id_sede = ? OR id = ?') === false &&
+            intval($normRow60d['es_vencida'] ?? 1) === 0 &&
+            $vmSedeAislada['texto_estado'] !== 'PENDIENTE (VENCIDA)' &&
+            $vmSedeAislada['cliente_rif'] === 'J-4110471156'
+        );
+
+        // [CRM7-03] aviso_por_vencer_enviado permanece en 0 cuando $enviadoAviso === 0 ([PROOF-C1]) + auditoría y guardia 131042
+        $con->query("UPDATE waba_ordenes_cobro SET fecha_vencimiento = '2026-12-03', aviso_por_vencer_enviado = 0 WHERE id = " . intval($ord9954AfterDec1['id']));
+        // Sede 9954 tiene gerente_email = '' y está en transacción activa -> starfi_notify_waba_order devuelve 0
+        $runPreDueNoContact = starfi_run_waba_billing_cycle($con, '2026-12-01', 9954, false);
+        $ord9954AfterNoContact = $con->query("SELECT aviso_por_vencer_enviado FROM waba_ordenes_cobro WHERE id = " . intval($ord9954AfterDec1['id']))->fetch_assoc();
+        $bandBackSrc = (string)file_get_contents($root . '/modules/bandeja/back_bandeja.php');
+        $confBackSrc = (string)file_get_contents($root . '/modules/configuracion/back_configuracion.php');
+        $campBackFull = (string)file_get_contents($root . '/modules/campanas/back_campanas.php');
+        qa_check("[CRM7-03] aviso_por_vencer_enviado permanece en 0 si \$enviadoAviso === 0, auditoría en PAUSADA_FALLO_PAGO y guardia 131042 en Bandeja/Config",
+            intval($runPreDueNoContact['avisos_por_vencer'] ?? -1) === 0 &&
+            intval($ord9954AfterNoContact['aviso_por_vencer_enviado'] ?? -1) === 0 &&
+            strpos($bandBackSrc, 'handleMetaPaymentFailure') !== false &&
+            strpos($confBackSrc, 'handleMetaPaymentFailure') !== false &&
+            strpos($campBackFull, 'REACTIVAR_CAMPANA_COLA') !== false
+        );
+
+        // [CRM7-04 & CRM7-05 & CRM7-06b] Responsividad CSS, Analytics server-side + autocomplete y Bounding Box FPDF A4
+        $cssMainSrc  = (string)file_get_contents($root . '/css/styles.css');
+        $authSrcFull = (string)file_get_contents($root . '/core/auth.php');
+        $waBackSrc   = (string)file_get_contents($root . '/modules/whatsapp_analytics/back_whatsapp_analytics.php');
+        $waViewSrc   = (string)file_get_contents($root . '/modules/whatsapp_analytics/whatsapp_analytics.php');
+        $fitWideLogo = starfi_fit_pdf_box(640, 80, 65.0, 16.0);
+        $fitWideComp = starfi_fit_pdf_box(1920, 1080, 38.0, 32.0);
+        qa_check("[CRM7-04/05/06b] Layout responsivo (.main-content min-width:0 + drawer móvil), Analytics server-side sin fuga de tarifa, autocomplete=\"off\" y Bounding-Box A4 (<=65mm / <=38mm)",
+            strpos($cssMainSrc, 'min-width: 0') !== false &&
+            strpos($authSrcFull, 'btnMobileSidebarToggle') !== false &&
+            strpos($waBackSrc, 'wa_analytics_apply_sede_tariff') !== false &&
+            strpos($waViewSrc, 'id="filterFechaDesde" autocomplete="off"') !== false &&
+            strpos($waViewSrc, 'id="filterFechaHasta" autocomplete="off"') !== false &&
+            $fitWideLogo['w'] <= 65.0 && $fitWideLogo['h'] <= 16.0 &&
+            $fitWideComp['w'] <= 38.0 && (156.0 + $fitWideComp['w']) <= 194.001
+        );
 
         // ROLLBACK OBLIGATORIO (0 residuos en base de datos)
         $con->rollback();
         starfi_tx_set_active($con, false);
 
-        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952, 9953)")->fetch_assoc();
+        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952, 9953, 9954)")->fetch_assoc();
         qa_check("ROLLBACK transaccional verificado (0 filas de prueba persistidas en BD)", intval($chkClean['c']) === 0);
     } catch (Throwable $e) {
         @$con->rollback();

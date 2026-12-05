@@ -560,6 +560,24 @@ if (!$db_online && $is_master_emergency) {
             </div>
             <?php endif; ?>
 
+            <!-- 3.6. Manuales de Uso -->
+            <?php if (hasPermission('manuales')): ?>
+            <div class="col-12 col-md-6 col-lg-4">
+                <a href="modules/manuales/manuales.php" class="module-card">
+                    <div>
+                        <div class="icon-container" style="background-color: rgba(30, 41, 59, 0.10); color: #1E293B;">
+                            <i class="bi bi-book-half"></i>
+                        </div>
+                        <h4 class="module-title">Manuales de Uso</h4>
+                        <p class="module-desc">Centro oficial de guías ilustradas paso a paso en PDF adaptadas según tu rol (Gobierno Master Multi-Sede y Gestión de Administrador).</p>
+                    </div>
+                    <div class="action-link" style="color: #1E293B;">
+                        Abrir Manuales <i class="bi bi-arrow-right"></i>
+                    </div>
+                </a>
+            </div>
+            <?php endif; ?>
+
             <!-- 4. Estadísticas y Reportes -->
             <?php if (hasPermission('dashboard')): ?>
             <div class="col-12 col-md-6 col-lg-4">

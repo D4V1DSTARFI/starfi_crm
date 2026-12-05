@@ -328,3 +328,97 @@ h6,
 .module-card:hover .svg-accent {
     transform: scale(1.15);
 }
+
+/* ==========================================================================
+   Global Layout Containment, Topbar & Mobile Drawer (QA-BUG-CRM7-04)
+   ========================================================================== */
+.app-container {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: clip;
+}
+
+.main-content {
+    flex: 1 1 0%;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+}
+
+.sidebar-mobile-backdrop {
+    display: none;
+}
+
+body:not(:has(#sidebar)) #btnMobileSidebarToggle,
+body.no-page-sidebar #btnMobileSidebarToggle {
+    display: none !important;
+}
+
+@media (max-width: 991.98px) {
+    #sidebar,
+    .sidebar {
+        position: fixed !important;
+        top: 0 !important;
+        left: 0 !important;
+        bottom: 0 !important;
+        width: 250px !important;
+        max-width: 82vw !important;
+        height: 100dvh !important;
+        z-index: 1055 !important;
+        background: #ffffff !important;
+        transform: translateX(-105%);
+        transition: transform 0.25s ease;
+        box-shadow: 8px 0 28px rgba(15, 23, 42, 0.18);
+    }
+
+    body.sidebar-mobile-open #sidebar,
+    body.sidebar-mobile-open .sidebar {
+        transform: translateX(0);
+    }
+
+    .sidebar-mobile-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.45);
+        backdrop-filter: blur(2px);
+        -webkit-backdrop-filter: blur(2px);
+        z-index: 1050;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transition: opacity 0.25s ease, visibility 0.25s ease;
+    }
+
+    body.sidebar-mobile-open .sidebar-mobile-backdrop {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+    }
+
+    .starfi-topbar-title {
+        max-width: 210px;
+    }
+}
+
+@media (max-width: 768px) {
+    .starfi-topbar-nav {
+        padding: 6px 12px !important;
+        height: auto !important;
+        min-height: 56px;
+        max-width: 100%;
+    }
+    .starfi-topbar-logo {
+        height: 26px !important;
+        max-width: 118px;
+    }
+    .starfi-topbar-back-btn {
+        min-width: 36px;
+        height: 36px;
+        padding: 0 10px !important;
+    }
+    #btnTopbarAgendaBell {
+        width: 36px !important;
+        height: 36px !important;
+    }
+}

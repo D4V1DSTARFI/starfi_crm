@@ -26,9 +26,20 @@ class WabaBillingGuardService {
         if (function_exists('starfi_tx_is_active') && starfi_tx_is_active($con)) {
             return;
         }
-        $flag = rtrim(sys_get_temp_dir(), '/\\') . '/starfi_waba_billing_guard_v1.flag';
+        $dbHash = function_exists('starfi_db_schema_hash') ? starfi_db_schema_hash($con) : 'default';
+        $safeHash = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)$dbHash) ?: 'default';
+        $flag = rtrim(sys_get_temp_dir(), '/\\') . '/starfi_waba_billing_guard_v2_' . $safeHash . '.flag';
         if (@file_exists($flag) && (time() - @filemtime($flag)) < 86400) {
-            return;
+            $colsTChk = self::getTableColumns($con, 'SHOW COLUMNS FROM `waba_tarifas_sede`');
+            $colsOChk = self::getTableColumns($con, 'SHOW COLUMNS FROM `waba_ordenes_cobro`');
+            $colsSChk = self::getTableColumns($con, 'SHOW COLUMNS FROM `sedes`');
+            if (
+                isset($colsTChk['ciclo_corte'], $colsTChk['modo_facturacion'], $colsTChk['dias_gracia'], $colsTChk['bloqueo_mora_activo']) &&
+                isset($colsOChk['fecha_vencimiento'], $colsOChk['aviso_por_vencer_enviado']) &&
+                isset($colsSChk['estado_facturacion_waba'])
+            ) {
+                return;
+            }
         }
 
         // 1. Tabla waba_tarifas_sede
@@ -38,6 +49,7 @@ class WabaBillingGuardService {
             `tipo_tarifa` VARCHAR(30) DEFAULT 'PORCENTAJE',
             `valor` DECIMAL(10,4) DEFAULT 10.0000,
             `limite_facturacion` DECIMAL(10,2) DEFAULT 0.00,
+            `modo_facturacion` VARCHAR(30) NOT NULL DEFAULT 'MENSUAL_Y_UMBRAL',
             `ciclo_corte` VARCHAR(20) NOT NULL DEFAULT 'MENSUAL',
             `dia_corte` INT NOT NULL DEFAULT 1,
             `dias_gracia` INT NOT NULL DEFAULT 5,
@@ -50,6 +62,9 @@ class WabaBillingGuardService {
 
         $colsTarifa = self::getTableColumns($con, 'SHOW COLUMNS FROM `waba_tarifas_sede`');
         if (!empty($colsTarifa)) {
+            if (!isset($colsTarifa['modo_facturacion'])) {
+                @$con->query("ALTER TABLE `waba_tarifas_sede` ADD COLUMN `modo_facturacion` VARCHAR(30) NOT NULL DEFAULT 'MENSUAL_Y_UMBRAL'");
+            }
             if (!isset($colsTarifa['ciclo_corte'])) {
                 @$con->query("ALTER TABLE `waba_tarifas_sede` ADD COLUMN `ciclo_corte` VARCHAR(20) NOT NULL DEFAULT 'MENSUAL'");
             }
@@ -177,10 +192,15 @@ class WabaBillingGuardService {
         $diasAviso = max(1, min(30, intval($row['dias_aviso_previo'] ?? 2)));
         $bloqMora = isset($row['bloqueo_mora_activo']) ? (intval($row['bloqueo_mora_activo']) === 1 ? 1 : 0) : 1;
 
+        $tipoNorm = strtoupper(trim((string)($row['tipo_tarifa'] ?? 'PORCENTAJE')));
+        if (!in_array($tipoNorm, ['PORCENTAJE', 'FIJA', 'PORCENTAJE_VOLUMEN'], true)) {
+            $tipoNorm = 'PORCENTAJE';
+        }
+
         return [
             'id_sede'             => $idSede,
-            'tipo_tarifa'         => strtoupper(trim((string)($row['tipo_tarifa'] ?? 'PORCENTAJE'))),
-            'valor'               => floatval($row['valor'] ?? 10.00),
+            'tipo_tarifa'         => $tipoNorm,
+            'valor'               => max(0.0, floatval($row['valor'] ?? 10.00)),
             'limite_facturacion'  => max(0.0, floatval($row['limite_facturacion'] ?? 0.00)),
             'ciclo_corte'         => $ciclo,
             'dia_corte'           => $diaCorte,
@@ -256,42 +276,167 @@ class WabaBillingGuardService {
     }
 
     /**
-     * Ajusta un rango candidato `[desde .. hasta]` descontando días ya cubiertos por órdenes activas
-     * (`PENDIENTE`, `EN_REVISION`, `PAGADO`) para evitar doble cobro manteniendo intacta la fecha de
-     * vencimiento de órdenes previas. Devuelve `null` si todo el periodo ya fue facturado.
+     * Resta todos los intervalos `[fecha_desde, fecha_hasta]` de órdenes activas (`estado NOT IN ('FUSIONADO','FUSIONADA','ANULADO','ANULADA')`)
+     * que se solapen con `[$desde, $hasta]` y devuelve TODAS las sub-tajadas contiguas pendientes en orden cronológico.
      */
-    public static function resolveUnbilledSlice(mysqli $con, int $idSede, string $desde, string $hasta): ?array {
-        if ($idSede <= 0 || $desde > $hasta) {
-            return null;
+    public static function resolveUnbilledSlices(mysqli $con, int $idSede, string $desde, string $hasta): array {
+        $dStart = strtotime($desde) ? date('Y-m-d', strtotime($desde)) : '';
+        $dEnd   = strtotime($hasta) ? date('Y-m-d', strtotime($hasta)) : '';
+        if ($idSede <= 0 || $dStart === '' || $dEnd === '' || $dStart > $dEnd) {
+            return [];
         }
+
+        $covered = [];
         $stmt = $con->prepare(
-            "SELECT MAX(fecha_hasta) AS max_hasta
+            "SELECT DATE(fecha_desde) AS f_desde, DATE(fecha_hasta) AS f_hasta
              FROM waba_ordenes_cobro
              WHERE id_sede = ?
-               AND estado NOT IN ('FUSIONADO', 'ANULADA')
-               AND fecha_desde <= ?
-               AND fecha_hasta >= ?"
+               AND UPPER(TRIM(COALESCE(estado, ''))) NOT IN ('FUSIONADO', 'FUSIONADA', 'ANULADO', 'ANULADA')
+               AND DATE(fecha_desde) <= ?
+               AND DATE(fecha_hasta) >= ?
+             ORDER BY f_desde ASC, f_hasta ASC"
         );
-        $curDesde = $desde;
         if ($stmt) {
-            $stmt->bind_param('iss', $idSede, $hasta, $desde);
+            $stmt->bind_param('iss', $idSede, $dEnd, $dStart);
             if (@$stmt->execute()) {
                 $res = $stmt->get_result();
-                $row = $res ? $res->fetch_assoc() : null;
-                if ($row && !empty($row['max_hasta'])) {
-                    $nextDay = date('Y-m-d', strtotime((string)$row['max_hasta'] . ' + 1 day'));
-                    if ($nextDay > $curDesde) {
-                        $curDesde = $nextDay;
+                while ($res && ($row = $res->fetch_assoc())) {
+                    if (!empty($row['f_desde']) && !empty($row['f_hasta'])) {
+                        $covered[] = [
+                            'desde' => substr((string)$row['f_desde'], 0, 10),
+                            'hasta' => substr((string)$row['f_hasta'], 0, 10),
+                        ];
                     }
                 }
             }
             $stmt->close();
         }
 
-        if ($curDesde > $hasta) {
-            return null;
+        $remaining = [['desde' => $dStart, 'hasta' => $dEnd]];
+        foreach ($covered as $cov) {
+            $covDesde = $cov['desde'];
+            $covHasta = $cov['hasta'];
+            if ($covDesde === '' || $covHasta === '' || $covDesde > $covHasta) {
+                continue;
+            }
+            $nextRemaining = [];
+            foreach ($remaining as $seg) {
+                if ($covHasta < $seg['desde'] || $covDesde > $seg['hasta']) {
+                    $nextRemaining[] = $seg;
+                    continue;
+                }
+                if ($covDesde > $seg['desde']) {
+                    $leftEnd = date('Y-m-d', strtotime($covDesde . ' - 1 day'));
+                    if ($seg['desde'] <= $leftEnd) {
+                        $nextRemaining[] = ['desde' => $seg['desde'], 'hasta' => $leftEnd];
+                    }
+                }
+                if ($covHasta < $seg['hasta']) {
+                    $rightStart = date('Y-m-d', strtotime($covHasta . ' + 1 day'));
+                    if ($rightStart <= $seg['hasta']) {
+                        $nextRemaining[] = ['desde' => $rightStart, 'hasta' => $seg['hasta']];
+                    }
+                }
+            }
+            $remaining = $nextRemaining;
+            if (empty($remaining)) {
+                break;
+            }
         }
-        return ['desde' => $curDesde, 'hasta' => $hasta];
+
+        return array_values($remaining);
+    }
+
+    /**
+     * Retrocompatibilidad: devuelve la primera sub-tajada pendiente o `null` si todo el rango ya está cubierto.
+     */
+    public static function resolveUnbilledSlice(mysqli $con, int $idSede, string $desde, string $hasta): ?array {
+        $slices = self::resolveUnbilledSlices($con, $idSede, $desde, $hasta);
+        return $slices[0] ?? null;
+    }
+
+    /**
+     * Calcula la fecha mínima real (YYYY-MM-DD) de mensajes salientes facturables de las líneas o campañas de una sede.
+     */
+    public static function getEarliestBillableDate(mysqli $con, int $idSede, string $fallbackYmd = ''): string {
+        $fallback = ($fallbackYmd !== '' && strtotime($fallbackYmd)) ? date('Y-m-d', strtotime($fallbackYmd)) : date('Y-m-d');
+        if ($idSede <= 0) {
+            return $fallback;
+        }
+        $candidates = [];
+
+        $colsMsg = self::getTableColumns($con, 'SHOW COLUMNS FROM `mensajes_y_eventos`');
+        $dateColM = isset($colsMsg['timestamp']) ? 'm.timestamp' : (isset($colsMsg['fecha_hora']) ? 'm.fecha_hora' : '');
+        if ($dateColM !== '') {
+            $costCondParts = [];
+            if (isset($colsMsg['es_pagado'])) {
+                $costCondParts[] = 'm.es_pagado = 1';
+            }
+            if (isset($colsMsg['costo_meta_estimado'])) {
+                $costCondParts[] = 'm.costo_meta_estimado > 0';
+            }
+            if (isset($colsMsg['costo_estimado'])) {
+                $costCondParts[] = 'm.costo_estimado > 0';
+            }
+            $costSql = !empty($costCondParts) ? ('AND (' . implode(' OR ', $costCondParts) . ')') : '';
+            $dirSql = isset($colsMsg['origen']) ? "AND m.origen != 'CLIENTE'" : (isset($colsMsg['direccion']) ? "AND m.direccion = 'SALIENTE'" : '');
+            $stmtM = @$con->prepare(
+                "SELECT DATE_FORMAT(MIN(DATE({$dateColM})), '%Y-%m-%d') AS min_d
+                 FROM mensajes_y_eventos m
+                 INNER JOIN conversaciones conv ON m.id_conversacion = conv.id
+                 INNER JOIN lineas_whatsapp l ON conv.id_linea = l.id
+                 WHERE l.id_sede = ?
+                   {$dirSql}
+                   AND COALESCE(m.estado_envio, '') != 'FALLIDO'
+                   {$costSql}"
+            );
+            if ($stmtM) {
+                $stmtM->bind_param('i', $idSede);
+                if (@$stmtM->execute()) {
+                    $rM = $stmtM->get_result();
+                    $rwM = $rM ? $rM->fetch_assoc() : null;
+                    if (!empty($rwM['min_d'])) {
+                        $candidates[] = substr((string)$rwM['min_d'], 0, 10);
+                    }
+                }
+                $stmtM->close();
+            }
+        }
+
+        $colsDest = self::getTableColumns($con, 'SHOW COLUMNS FROM `campanas_difusion_destinatarios`');
+        $colsCamp = self::getTableColumns($con, 'SHOW COLUMNS FROM `campanas_difusion`');
+        if (!empty($colsDest) && !empty($colsCamp)) {
+            $dateCamp = isset($colsCamp['fecha_creacion']) ? 'c.fecha_creacion' : 'c.created_at';
+            $sedeWhere = isset($colsDest['id_sede']) ? '(d.id_sede = ? OR (d.id_sede = 0 AND c.id_sede = ?))' : 'c.id_sede = ?';
+            $stmtC = @$con->prepare(
+                "SELECT DATE_FORMAT(MIN(DATE(COALESCE(d.fecha_envio, {$dateCamp}))), '%Y-%m-%d') AS min_c
+                 FROM campanas_difusion_destinatarios d
+                 LEFT JOIN campanas_difusion c ON d.id_campana = c.id
+                 WHERE {$sedeWhere}
+                   AND d.estado_envio IN ('ENVIADO', 'ENTREGADO', 'LEIDO', 'RESPONDIDO')"
+            );
+            if ($stmtC) {
+                if (isset($colsDest['id_sede'])) {
+                    $stmtC->bind_param('ii', $idSede, $idSede);
+                } else {
+                    $stmtC->bind_param('i', $idSede);
+                }
+                if (@$stmtC->execute()) {
+                    $rC = $stmtC->get_result();
+                    $rwC = $rC ? $rC->fetch_assoc() : null;
+                    if (!empty($rwC['min_c'])) {
+                        $candidates[] = substr((string)$rwC['min_c'], 0, 10);
+                    }
+                }
+                $stmtC->close();
+            }
+        }
+
+        if (empty($candidates)) {
+            return $fallback;
+        }
+        sort($candidates);
+        return $candidates[0];
     }
 
     /**
@@ -784,17 +929,17 @@ class WabaBillingGuardService {
                 ? "COALESCE(NULLIF(codigo_orden, ''), CONCAT('#', id))"
                 : "CONCAT('#', id)";
             if (isset($colsOrd['fecha_emision']) && isset($colsOrd['created_at'])) {
-                $emisionExpr = 'COALESCE(fecha_emision, DATE(created_at), fecha_hasta)';
+                $emisionExpr = 'COALESCE(DATE(fecha_emision), DATE(created_at), DATE(fecha_hasta))';
             } elseif (isset($colsOrd['fecha_emision'])) {
-                $emisionExpr = 'COALESCE(fecha_emision, fecha_hasta)';
+                $emisionExpr = 'COALESCE(DATE(fecha_emision), DATE(fecha_hasta))';
             } elseif (isset($colsOrd['created_at'])) {
-                $emisionExpr = 'COALESCE(DATE(created_at), fecha_hasta)';
+                $emisionExpr = 'COALESCE(DATE(created_at), DATE(fecha_hasta))';
             } else {
-                $emisionExpr = 'fecha_hasta';
+                $emisionExpr = 'DATE(fecha_hasta)';
             }
             $vencExpr = isset($colsOrd['fecha_vencimiento'])
-                ? "COALESCE(DATE(fecha_vencimiento), DATE_ADD({$emisionExpr}, INTERVAL ? DAY))"
-                : "DATE_ADD({$emisionExpr}, INTERVAL ? DAY)";
+                ? "DATE_FORMAT(COALESCE(DATE(fecha_vencimiento), DATE_ADD({$emisionExpr}, INTERVAL ? DAY)), '%Y-%m-%d')"
+                : "DATE_FORMAT(DATE_ADD({$emisionExpr}, INTERVAL ? DAY), '%Y-%m-%d')";
 
             $stmtO = $con->prepare(
                 "SELECT id, {$codExpr} AS ref_orden, estado, {$montoExpr} AS monto_ord, {$vencExpr} AS venc_efectivo
@@ -819,7 +964,7 @@ class WabaBillingGuardService {
                             'codigo'            => (string)$ro['ref_orden'],
                             'estado'            => (string)$ro['estado'],
                             'monto_usd'         => $mOrd,
-                            'fecha_vencimiento' => (string)$ro['venc_efectivo'],
+                            'fecha_vencimiento' => substr((string)$ro['venc_efectivo'], 0, 10),
                         ];
                     }
                 }

@@ -38,6 +38,7 @@ $modulos_definidos = [
     'bandeja' => 'Centro de Mensajes',
     'pipeline' => 'Embudo de Ventas (Kanban)',
     'campanas' => 'Campañas de Difusión',
+    'manuales' => 'Manuales de Uso',
     'perfil_empresa' => 'Perfil de Empresa',
     'directorio' => 'Directorio 360',
     'gestion_usuarios' => 'Gestión de Usuarios',
@@ -67,7 +68,7 @@ try {
             if ($stmt_roles && $stmt_roles->execute()) {
                 $res_roles = $stmt_roles->get_result();
                 $stmt_sel = $con->prepare("SELECT permitido FROM permisos_roles WHERE id_rol = ? AND modulo = ? LIMIT 1");
-                $stmt_ins = $con->prepare("INSERT INTO permisos_roles (id_rol, modulo, permitido) VALUES (?, ?, 0)");
+                $stmt_ins = $con->prepare("INSERT INTO permisos_roles (id_rol, modulo, permitido) VALUES (?, ?, ?)");
                 $stmt_fix_buzon = $con->prepare("UPDATE permisos_roles SET permitido = 0 WHERE id_rol = ? AND modulo = 'buzon_correos'");
 
                 while ($row = $res_roles->fetch_assoc()) {
@@ -85,14 +86,16 @@ try {
                             if ($res_p && ($row_p = $res_p->fetch_assoc())) {
                                 $status = (int)$row_p['permitido'];
                             } elseif ($stmt_ins) {
-                                $stmt_ins->bind_param("is", $role_id, $mod_key);
+                                $def_perm = ($mod_key === 'manuales' && ($role_name_upper === 'ADMINISTRADOR' || $role_name_upper === 'ADMIN')) ? 1 : 0;
+                                $status = $def_perm;
+                                $stmt_ins->bind_param("isi", $role_id, $mod_key, $def_perm);
                                 if (@$stmt_ins->execute()) {
                                     registrar_auditoria(
                                         'gestion_roles',
                                         'INICIALIZAR_PERMISO_ROL',
                                         "Inicialización de permiso base '{$mod_key}' para rol #{$role_id}",
                                         null,
-                                        ['id_rol' => $role_id, 'modulo' => $mod_key, 'permitido' => 0],
+                                        ['id_rol' => $role_id, 'modulo' => $mod_key, 'permitido' => $def_perm],
                                         $con,
                                         $mi_id,
                                         $mi_sede

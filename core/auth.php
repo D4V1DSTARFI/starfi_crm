@@ -268,6 +268,11 @@ function hasPermission($modulo) {
             if ($modulo === 'pipeline') {
                 return hasPermission('bandeja');
             }
+
+            if ($modulo === 'manuales') {
+                $rname_man = strtoupper(trim((string)($row['rol_nombre'] ?? '')));
+                return (($rname_man === 'ADMINISTRADOR' || $rname_man === 'ADMIN') && hasPermission('campanas'));
+            }
         } else {
             $stmt->close();
         }
@@ -365,6 +370,7 @@ function renderSidebar($active = '') {
         'bandeja' => ['link' => '../bandeja/bandeja.php', 'icon' => 'fa-solid fa-inbox', 'label' => 'Bandeja Omnicanal'],
         'pipeline' => ['link' => '../pipeline/pipeline.php', 'icon' => 'fa-solid fa-filter-circle-dollar', 'label' => 'Embudo de Ventas'],
         'campanas' => ['link' => '../campanas/campanas.php', 'icon' => 'fa-solid fa-bullhorn', 'label' => 'Campañas Difusión'],
+        'manuales' => ['link' => '../manuales/manuales.php', 'icon' => 'fa-solid fa-book-open', 'label' => 'Manuales de Uso'],
         'perfil_empresa' => ['link' => '../perfil_empresa/perfil_empresa.php', 'icon' => 'fa-solid fa-building', 'label' => 'Perfil Empresa'],
         'directorio' => ['link' => '../directorio/directorio.php', 'icon' => 'fa-solid fa-address-book', 'label' => 'Directorio 360'],
         'gestion_usuarios' => ['link' => '../gestion_usuarios/gestion_usuarios.php', 'icon' => 'fa-solid fa-users', 'label' => 'Gestión Usuarios'],
@@ -377,12 +383,16 @@ function renderSidebar($active = '') {
         'configuracion' => ['link' => '../configuracion/configuracion.php', 'icon' => 'fa-solid fa-gear', 'label' => 'Configuración']
     ];
     
+    echo '    <div class="sidebar-mobile-backdrop" id="sidebarMobileBackdrop" onclick="document.body.classList.remove(\'sidebar-mobile-open\')"></div>';
     echo '    <aside class="sidebar" id="sidebar">';
     echo '        <div class="sidebar-header">';
     echo '            <a href="../../index.php" class="logo" style="cursor: pointer; text-decoration: none; display: flex; align-items: center; gap: 10px; color: inherit;">';
     echo '                <img src="../../docs/identidad_visual/logos/isologo.png" alt="STARFI" style="height: 30px;">';
     echo '                <span>STARFI CRM</span>';
     echo '            </a>';
+    echo '            <button type="button" class="btn btn-sm text-secondary d-lg-none p-1 ms-auto" onclick="document.body.classList.remove(\'sidebar-mobile-open\')" aria-label="Cerrar menú lateral" title="Cerrar menú">';
+    echo '                <i class="fa-solid fa-xmark" style="font-size: 1.15rem;"></i>';
+    echo '            </button>';
     echo '        </div>';
     echo '        <nav class="sidebar-nav">';
     
@@ -500,22 +510,25 @@ function renderHeader($title = '') {
         $rol_agente = $agente['rol'] ?? 'AGENTE';
     }
     
-    echo '    <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom py-2 px-4" style="z-index: 100; height: 60px; box-shadow: 0 2px 10px rgba(0,0,0,0.02);">';
-    echo '        <div class="container-fluid d-flex align-items-center justify-content: space-between; padding: 0;">';
-    echo '            <div class="d-flex align-items-center gap-3">';
-    echo '                <a class="navbar-brand d-flex align-items-center p-0 m-0" href="../../index.php">';
-    echo '                    <img src="../../docs/identidad_visual/logos/logo_starfi.png" alt="STARFI CRM" style="height: 32px;">';
+    echo '    <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom py-2 px-4 starfi-topbar-nav" style="z-index: 100; height: 60px; box-shadow: 0 2px 10px rgba(0,0,0,0.02);">';
+    echo '        <div class="container-fluid d-flex align-items-center justify-content-between p-0 flex-nowrap">';
+    echo '            <div class="d-flex align-items-center gap-2 gap-sm-3 min-w-0">';
+    echo '                <button type="button" id="btnMobileSidebarToggle" class="btn btn-light border d-inline-flex d-lg-none align-items-center justify-content-center flex-shrink-0" onclick="document.body.classList.toggle(\'sidebar-mobile-open\')" aria-label="Menú lateral" title="Menú de navegación" style="width: 36px; height: 36px; border-radius: 9px; color: #334155;">';
+    echo '                    <i class="fa-solid fa-bars" style="font-size: 1rem;"></i>';
+    echo '                </button>';
+    echo '                <a class="navbar-brand d-flex align-items-center p-0 m-0 flex-shrink-0" href="../../index.php">';
+    echo '                    <img src="../../docs/identidad_visual/logos/logo_starfi.png" alt="STARFI CRM" class="starfi-topbar-logo" style="height: 32px; width: auto; object-fit: contain;">';
     echo '                </a>';
-    echo '                <span class="text-muted d-none d-md-inline">|</span>';
-    echo '                <h5 class="mb-0 fw-bold text-starfi-dark d-none d-md-inline" style="font-size: 1.1rem;">' . htmlspecialchars($title) . '</h5>';
+    echo '                <span class="text-muted d-none d-md-inline flex-shrink-0">|</span>';
+    echo '                <h5 class="mb-0 fw-bold text-starfi-dark d-none d-md-inline-block text-truncate starfi-topbar-title" style="font-size: 1.1rem;">' . htmlspecialchars($title) . '</h5>';
     echo '            </div>';
-    echo '            <div class="d-flex align-items-center gap-3 ms-auto">';
+    echo '            <div class="d-flex align-items-center gap-2 gap-md-3 ms-auto flex-shrink-0">';
     echo                  starfi_render_topbar_agenda_widget('../../');
-    echo '                <a href="../../index.php" class="btn btn-outline-secondary btn-sm px-3 py-1.5 fw-semibold d-flex align-items-center gap-1" style="border-radius: 8px; font-size: 0.85rem; border-color: #CBD5E1; color: #475569;">';
-    echo '                    <i class="fa-solid fa-arrow-left"></i> Volver al Dashboard';
+    echo '                <a href="../../index.php" class="btn btn-outline-secondary btn-sm px-2 px-sm-3 py-1.5 fw-semibold d-inline-flex align-items-center justify-content-center gap-1 starfi-topbar-back-btn" title="Volver al Dashboard" style="border-radius: 8px; font-size: 0.85rem; border-color: #CBD5E1; color: #475569;">';
+    echo '                    <i class="fa-solid fa-arrow-left"></i><span class="d-none d-sm-inline">Volver al Dashboard</span>';
     echo '                </a>';
-    echo '                <div class="d-flex align-items-center gap-2 border-start ps-3">';
-    echo '                    <div style="width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg, #E85B14, #FF8A4D); color: white; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.9rem; box-shadow: 0 2px 5px rgba(232, 91, 20, 0.2);">';
+    echo '                <div class="d-flex align-items-center gap-2 border-start ps-2 ps-sm-3">';
+    echo '                    <div class="flex-shrink-0" style="width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg, #E85B14, #FF8A4D); color: white; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.9rem; box-shadow: 0 2px 5px rgba(232, 91, 20, 0.2);">';
     echo                           strtoupper(substr($nombre_agente, 0, 1));
     echo '                    </div>';
     echo '                    <div class="d-none d-lg-block text-start lh-1">';
@@ -526,5 +539,29 @@ function renderHeader($title = '') {
     echo '            </div>';
     echo '        </div>';
     echo '    </nav>';
+    echo '    <script>';
+    echo '    (function(){';
+    echo '        function syncMobileSidebarBtn(){';
+    echo '            var btn = document.getElementById("btnMobileSidebarToggle");';
+    echo '            if (!btn) return;';
+    echo '            if (!document.getElementById("sidebar")) {';
+    echo '                btn.classList.remove("d-inline-flex");';
+    echo '                btn.classList.add("d-none");';
+    echo '                document.body.classList.add("no-page-sidebar");';
+    echo '            }';
+    echo '        }';
+    echo '        if (document.readyState === "loading") {';
+    echo '            document.addEventListener("DOMContentLoaded", syncMobileSidebarBtn);';
+    echo '        } else {';
+    echo '            syncMobileSidebarBtn();';
+    echo '        }';
+    echo '        window.addEventListener("resize", function(){';
+    echo '            if (window.innerWidth >= 992) document.body.classList.remove("sidebar-mobile-open");';
+    echo '        });';
+    echo '        document.addEventListener("keydown", function(ev){';
+    echo '            if (ev.key === "Escape") document.body.classList.remove("sidebar-mobile-open");';
+    echo '        });';
+    echo '    })();';
+    echo '    </script>';
 }
 ?>
