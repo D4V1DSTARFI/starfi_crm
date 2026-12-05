@@ -1912,7 +1912,7 @@ switch ($action) {
             }
 
             $evento_texto = "Conversación cerrada por el operador. Motivo: $motivo | Lead Scoring: $calidad estrellas";
-            $stmtEvClose = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, origen, contenido) VALUES (?, 'EVENTO_SISTEMA', ?)");
+            $stmtEvClose = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, origen, contenido, es_pagado, costo_meta_estimado) VALUES (?, 'EVENTO_SISTEMA', ?, 0, 0.0000)");
             if ($stmtEvClose) {
                 $stmtEvClose->bind_param("is", $conversacion_id, $evento_texto);
                 $stmtEvClose->execute();
@@ -1922,7 +1922,7 @@ switch ($action) {
             
             if (!empty($observacion)) {
                 $agente_id_actual = $agente_id;
-                $stmt_obs = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, origen, id_agente, tipo, contenido) VALUES (?, 'NOTA_INTERNA', ?, 'TEXTO', ?)");
+                $stmt_obs = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, origen, id_agente, tipo, contenido, es_pagado, costo_meta_estimado) VALUES (?, 'NOTA_INTERNA', ?, 'TEXTO', ?, 0, 0.0000)");
                 if ($stmt_obs) {
                     $stmt_obs->bind_param("iis", $conversacion_id, $agente_id_actual, $observacion);
                     $stmt_obs->execute();
@@ -1932,10 +1932,11 @@ switch ($action) {
             }
             
             $enviar_csat = intval($_POST['enviar_csat'] ?? 1);
+            $csat_estado_auditoria = 'NO_SOLICITADO';
             if ($enviar_csat === 1) {
                 $rowChat = bandeja_fetch_one(
                     $con,
-                    "SELECT cl.numero_whatsapp, l.meta_token, l.meta_app_id AS phone_number_id
+                    "SELECT cl.numero_whatsapp, l.id AS id_linea, l.id_sede, l.meta_token, l.meta_app_id AS phone_number_id
                      FROM conversaciones c
                      JOIN clientes_contactos cl ON c.id_cliente = cl.id
                      JOIN lineas_whatsapp l ON c.id_linea = l.id
@@ -1944,35 +1945,75 @@ switch ($action) {
                     [$conversacion_id]
                 );
                 if ($rowChat) {
-                    $numero_destino = $rowChat['numero_whatsapp'];
-                    $meta_token = $rowChat['meta_token'];
-                    $phone_number_id = $rowChat['phone_number_id'];
-                    
-                    $msg_url = "https://graph.facebook.com/" . (defined('META_API_VERSION') ? META_API_VERSION : 'v23.0') . "/{$phone_number_id}/messages";
-                    $post_csat = [
-                        'messaging_product' => 'whatsapp',
-                        'to' => $numero_destino,
-                        'type' => 'template',
-                        'template' => [
-                            'name' => 'starfi_csat_survey',
-                            'language' => [
-                                'code' => 'es'
+                    $id_sede_csat = intval($rowChat['id_sede'] ?? $sede_close);
+                    $numero_destino = preg_replace('/[^0-9]/', '', (string)($rowChat['numero_whatsapp'] ?? ''));
+                    $meta_token = trim((string)($rowChat['meta_token'] ?? ''));
+                    $phone_number_id = trim((string)($rowChat['phone_number_id'] ?? ''));
+
+                    $guardCsat = ($id_sede_csat > 0)
+                        ? WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $id_sede_csat)
+                        : ['allowed' => true];
+
+                    if (!$guardCsat['allowed']) {
+                        $csat_estado_auditoria = 'OMITIDO_SUSPENDIDA_POR_MORA';
+                        $csat_ev = 'Encuesta CSAT (starfi_csat_survey) omitida preventivamente: sede bloqueada por mora WABA (SUSPENDIDA_POR_MORA).';
+                        starfi_log_modulo('bandeja', "CSAT omitido en conversación #{$conversacion_id} (sede #{$id_sede_csat}): SUSPENDIDA_POR_MORA", 'WARN');
+                    } elseif ($meta_token === '' || $meta_token === 'temp_token' || $phone_number_id === '' || $numero_destino === '') {
+                        $csat_estado_auditoria = 'OMITIDO_SIN_TOKEN';
+                        $csat_ev = 'Encuesta CSAT (starfi_csat_survey) omitida: línea sin credenciales activas de Meta API.';
+                    } else {
+                        $msg_url = "https://graph.facebook.com/" . (defined('META_API_VERSION') ? META_API_VERSION : 'v23.0') . "/{$phone_number_id}/messages";
+                        $post_csat = [
+                            'messaging_product' => 'whatsapp',
+                            'to' => $numero_destino,
+                            'type' => 'template',
+                            'template' => [
+                                'name' => 'starfi_csat_survey',
+                                'language' => [
+                                    'code' => 'es'
+                                ]
                             ]
-                        ]
-                    ];
-                    
-                    $ch_csat = curl_init($msg_url);
-                    curl_setopt($ch_csat, CURLOPT_POST, 1);
-                    curl_setopt($ch_csat, CURLOPT_POSTFIELDS, json_encode($post_csat));
-                    curl_setopt($ch_csat, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $meta_token, 'Content-Type: application/json']);
-                    curl_setopt($ch_csat, CURLOPT_RETURNTRANSFER, true);
-                    curl_setopt($ch_csat, CURLOPT_CONNECTTIMEOUT, 4);
-                    curl_setopt($ch_csat, CURLOPT_TIMEOUT, 8);
-                    curl_exec($ch_csat);
-                    curl_close($ch_csat);
-                    
-                    $csat_ev = 'Encuesta CSAT (starfi_csat_survey) enviada al cliente automáticamente.';
-                    $stmtEvCsat = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, origen, contenido) VALUES (?, 'EVENTO_SISTEMA', ?)");
+                        ];
+
+                        $ch_csat = curl_init($msg_url);
+                        curl_setopt($ch_csat, CURLOPT_POST, 1);
+                        curl_setopt($ch_csat, CURLOPT_POSTFIELDS, json_encode($post_csat));
+                        curl_setopt($ch_csat, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $meta_token, 'Content-Type: application/json']);
+                        curl_setopt($ch_csat, CURLOPT_RETURNTRANSFER, true);
+                        curl_setopt($ch_csat, CURLOPT_SSL_VERIFYPEER, true);
+                        curl_setopt($ch_csat, CURLOPT_CONNECTTIMEOUT, 4);
+                        curl_setopt($ch_csat, CURLOPT_TIMEOUT, 8);
+                        $resp_csat_raw = curl_exec($ch_csat);
+                        $http_csat = intval(curl_getinfo($ch_csat, CURLINFO_HTTP_CODE));
+                        curl_close($ch_csat);
+
+                        $resp_csat_data = json_decode((string)$resp_csat_raw, true);
+                        if ($http_csat >= 200 && $http_csat < 300 && !empty($resp_csat_data['messages'][0]['id'])) {
+                            $csat_estado_auditoria = 'ENVIADO';
+                            $csat_ev = 'Encuesta CSAT (starfi_csat_survey) enviada al cliente automáticamente.';
+                        } else {
+                            $err_csat_code = intval($resp_csat_data['error']['code'] ?? $http_csat);
+                            $err_csat_detail = parse_meta_error_detail(is_array($resp_csat_data) ? $resp_csat_data : [], $http_csat);
+                            if ($id_sede_csat > 0 && WabaBillingGuardService::isMetaPaymentError($err_csat_code, $err_csat_detail, is_array($resp_csat_data) ? $resp_csat_data : null)) {
+                                WabaBillingGuardService::handleMetaPaymentFailure(
+                                    $con,
+                                    $id_sede_csat,
+                                    0,
+                                    'bandeja_close_chat_csat',
+                                    $err_csat_detail,
+                                    $agente_id
+                                );
+                                $csat_estado_auditoria = 'FALLO_PAGO_META_131042';
+                                $csat_ev = 'Encuesta CSAT (starfi_csat_survey) rechazada por fallo de pago en Meta API (Error 131042). Costo fijado en $0.0000 USD.';
+                            } else {
+                                $csat_estado_auditoria = 'FALLIDO_META';
+                                $csat_ev = 'Encuesta CSAT (starfi_csat_survey) no pudo enviarse vía Meta API.';
+                                starfi_log_modulo('bandeja', "Fallo enviando CSAT en conversación #{$conversacion_id}: {$err_csat_detail}", 'WARN');
+                            }
+                        }
+                    }
+
+                    $stmtEvCsat = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, origen, contenido, es_pagado, costo_meta_estimado) VALUES (?, 'EVENTO_SISTEMA', ?, 0, 0.0000)");
                     if ($stmtEvCsat) {
                         $stmtEvCsat->bind_param("is", $conversacion_id, $csat_ev);
                         $stmtEvCsat->execute();
@@ -1987,7 +2028,16 @@ switch ($action) {
                 'CERRAR_CONVERSACION',
                 "Conversación #$conversacion_id cerrada ($motivo)",
                 $datos_anteriores,
-                ['id' => $conversacion_id, 'estado' => 'CERRADO', 'motivo_cierre' => $motivo, 'calificacion_calidad' => $calidad, 'enviar_csat' => $enviar_csat],
+                [
+                    'id' => $conversacion_id,
+                    'estado' => 'CERRADO',
+                    'motivo_cierre' => $motivo,
+                    'calificacion_calidad' => $calidad,
+                    'enviar_csat' => $enviar_csat,
+                    'csat_resultado' => $csat_estado_auditoria,
+                    'es_pagado' => 0,
+                    'costo_meta_estimado' => 0.0000
+                ],
                 $con,
                 $agente_id,
                 $sede_close ?: null
@@ -2069,7 +2119,7 @@ switch ($action) {
             $telefono_agente = trim($rowAgente['telefono'] ?? '');
 
             $contenido_ev = 'Conversación reasignada a ' . $nombre_agente;
-            $stmtEv = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, origen, contenido) VALUES (?, 'EVENTO_SISTEMA', ?)");
+            $stmtEv = $con->prepare("INSERT INTO mensajes_y_eventos (id_conversacion, origen, contenido, es_pagado, costo_meta_estimado) VALUES (?, 'EVENTO_SISTEMA', ?, 0, 0.0000)");
             if ($stmtEv) {
                 $stmtEv->bind_param("is", $conversacion_id, $contenido_ev);
                 $stmtEv->execute();
@@ -2078,11 +2128,12 @@ switch ($action) {
                 sync_ultimo_msg_conversacion($con, $conversacion_id, $ev_id);
             }
 
-            $rowLinea = bandeja_fetch_one($con, "SELECT l.meta_token, l.meta_app_id, l.id_sede FROM conversaciones c JOIN lineas_whatsapp l ON c.id_linea = l.id WHERE c.id = ? LIMIT 1", "i", [$conversacion_id]);
+            $rowLinea = bandeja_fetch_one($con, "SELECT l.id AS id_linea, l.meta_token, l.meta_app_id, l.id_sede FROM conversaciones c JOIN lineas_whatsapp l ON c.id_linea = l.id WHERE c.id = ? LIMIT 1", "i", [$conversacion_id]);
             $id_sede_notif = intval($rowLinea['id_sede'] ?? ($datos_anteriores['id_sede'] ?? 0));
+            $notif_waba_resultado = 'SIN_DESTINATARIO_WABA';
             if ($rowLinea) {
-                $meta_token = $rowLinea['meta_token'];
-                $phone_number_id = $rowLinea['meta_app_id'];
+                $meta_token = trim((string)($rowLinea['meta_token'] ?? ''));
+                $phone_number_id = trim((string)($rowLinea['meta_app_id'] ?? ''));
                 
                 $rowAsig = bandeja_fetch_one($con, "SELECT COALESCE(up.nombre, u.usuario) AS nombre_asignador FROM usuario u LEFT JOIN usuario_perfil up ON u.id = up.id_usuario WHERE u.id = ? LIMIT 1", "i", [$agente_id]);
                 $nombre_asignador = $rowAsig ? $rowAsig['nombre_asignador'] : 'Administrador';
@@ -2100,35 +2151,72 @@ switch ($action) {
                     }
                 }
 
-                $msg_url = "https://graph.facebook.com/" . (defined('META_API_VERSION') ? META_API_VERSION : 'v23.0') . "/{$phone_number_id}/messages";
-                foreach ($telefonos_destinatarios as $tel_dest) {
-                    $post_payload = [
-                        'messaging_product' => 'whatsapp',
-                        'to' => $tel_dest,
-                        'type' => 'template',
-                        'template' => [
-                            'name' => 'starfi_notificacion_interna',
-                            'language' => ['code' => 'es'],
-                            'components' => [
-                                [
-                                    'type' => 'body',
-                                    'parameters' => [
-                                        ['type' => 'text', 'text' => $texto_notif]
+                if (!empty($telefonos_destinatarios)) {
+                    $guardNotif = ($id_sede_notif > 0)
+                        ? WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $id_sede_notif)
+                        : ['allowed' => true];
+
+                    if (!$guardNotif['allowed']) {
+                        $notif_waba_resultado = 'OMITIDA_SUSPENDIDA_POR_MORA';
+                        starfi_log_modulo('bandeja', "Notificación WABA de reasignación omitida en conversación #{$conversacion_id} (sede #{$id_sede_notif}): SUSPENDIDA_POR_MORA", 'WARN');
+                    } elseif ($meta_token === '' || $meta_token === 'temp_token' || $phone_number_id === '') {
+                        $notif_waba_resultado = 'OMITIDA_SIN_TOKEN';
+                    } else {
+                        $msg_url = "https://graph.facebook.com/" . (defined('META_API_VERSION') ? META_API_VERSION : 'v23.0') . "/{$phone_number_id}/messages";
+                        foreach ($telefonos_destinatarios as $tel_dest) {
+                            $post_payload = [
+                                'messaging_product' => 'whatsapp',
+                                'to' => $tel_dest,
+                                'type' => 'template',
+                                'template' => [
+                                    'name' => 'starfi_notificacion_interna',
+                                    'language' => ['code' => 'es'],
+                                    'components' => [
+                                        [
+                                            'type' => 'body',
+                                            'parameters' => [
+                                                ['type' => 'text', 'text' => $texto_notif]
+                                            ]
+                                        ]
                                     ]
                                 ]
-                            ]
-                        ]
-                    ];
-                    
-                    $ch_notif = curl_init($msg_url);
-                    curl_setopt($ch_notif, CURLOPT_POST, 1);
-                    curl_setopt($ch_notif, CURLOPT_POSTFIELDS, json_encode($post_payload));
-                    curl_setopt($ch_notif, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $meta_token, 'Content-Type: application/json']);
-                    curl_setopt($ch_notif, CURLOPT_RETURNTRANSFER, true);
-                    curl_setopt($ch_notif, CURLOPT_CONNECTTIMEOUT, 4);
-                    curl_setopt($ch_notif, CURLOPT_TIMEOUT, 8);
-                    curl_exec($ch_notif);
-                    curl_close($ch_notif);
+                            ];
+
+                            $ch_notif = curl_init($msg_url);
+                            curl_setopt($ch_notif, CURLOPT_POST, 1);
+                            curl_setopt($ch_notif, CURLOPT_POSTFIELDS, json_encode($post_payload));
+                            curl_setopt($ch_notif, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $meta_token, 'Content-Type: application/json']);
+                            curl_setopt($ch_notif, CURLOPT_RETURNTRANSFER, true);
+                            curl_setopt($ch_notif, CURLOPT_SSL_VERIFYPEER, true);
+                            curl_setopt($ch_notif, CURLOPT_CONNECTTIMEOUT, 4);
+                            curl_setopt($ch_notif, CURLOPT_TIMEOUT, 8);
+                            $resp_notif_raw = curl_exec($ch_notif);
+                            $http_notif = intval(curl_getinfo($ch_notif, CURLINFO_HTTP_CODE));
+                            curl_close($ch_notif);
+
+                            $resp_notif_data = json_decode((string)$resp_notif_raw, true);
+                            if ($http_notif >= 200 && $http_notif < 300 && !empty($resp_notif_data['messages'][0]['id'])) {
+                                $notif_waba_resultado = 'ENVIADA';
+                            } else {
+                                $err_notif_code = intval($resp_notif_data['error']['code'] ?? $http_notif);
+                                $err_notif_detail = parse_meta_error_detail(is_array($resp_notif_data) ? $resp_notif_data : [], $http_notif);
+                                if ($id_sede_notif > 0 && WabaBillingGuardService::isMetaPaymentError($err_notif_code, $err_notif_detail, is_array($resp_notif_data) ? $resp_notif_data : null)) {
+                                    WabaBillingGuardService::handleMetaPaymentFailure(
+                                        $con,
+                                        $id_sede_notif,
+                                        0,
+                                        'bandeja_reassign_chat_notif',
+                                        $err_notif_detail,
+                                        $agente_id
+                                    );
+                                    $notif_waba_resultado = 'FALLO_PAGO_META_131042';
+                                    break;
+                                }
+                                $notif_waba_resultado = 'FALLIDA_META';
+                                starfi_log_modulo('bandeja', "Fallo enviando starfi_notificacion_interna en reasignación #{$conversacion_id}: {$err_notif_detail}", 'WARN');
+                            }
+                        }
+                    }
                 }
             }
 
@@ -2137,7 +2225,15 @@ switch ($action) {
                 'REASIGNAR_CONVERSACION',
                 "Conversación #$conversacion_id reasignada al agente #$nuevo_agente_id ($nombre_agente)",
                 $datos_anteriores,
-                ['id' => $conversacion_id, 'id_agente' => $nuevo_agente_id, 'nombre_agente' => $nombre_agente, 'estado' => 'ESPERA_ASIGNACION'],
+                [
+                    'id' => $conversacion_id,
+                    'id_agente' => $nuevo_agente_id,
+                    'nombre_agente' => $nombre_agente,
+                    'estado' => 'ESPERA_ASIGNACION',
+                    'notificacion_waba' => $notif_waba_resultado,
+                    'es_pagado' => 0,
+                    'costo_meta_estimado' => 0.0000
+                ],
                 $con,
                 $agente_id,
                 $id_sede_notif ?: null

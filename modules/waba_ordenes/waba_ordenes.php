@@ -44,10 +44,38 @@ if ($con) {
     <link rel="stylesheet" href="../../css/styles.css">
     <style>
         .waba-ordenes-scroll {
-            flex: 1;
+            flex: 1 1 0%;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            min-height: 0;
             overflow-y: auto;
+            overflow-x: hidden;
             padding: 24px;
             background-color: var(--bg-main);
+        }
+        #wabaOrdenesRoot .card,
+        #wabaOrdenesRoot .card-body {
+            min-width: 0;
+            max-width: 100%;
+        }
+        #wabaOrdenesRoot .table-responsive {
+            display: block;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        .waba-filter-action-btn {
+            flex: 1 1 105px;
+            min-width: 0;
+            white-space: nowrap;
+        }
+        @media (max-width: 767.98px) {
+            .waba-ordenes-scroll {
+                padding: 14px 12px;
+            }
         }
         .kpi-card {
             border-radius: 12px;
@@ -107,8 +135,8 @@ if ($con) {
                 <div class="container-fluid px-0">
                     <!-- Cabecera y Navegación Directa -->
                     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
-                        <div>
-                            <h2 class="mb-0 fw-bold" style="font-size: 1.45rem; color: #1e293b;">
+                        <div style="min-width: 0;">
+                            <h2 class="mb-0 fw-bold" style="font-size: clamp(1.12rem, 2.2vw, 1.45rem); color: #1e293b;">
                                 <i class="fas fa-file-invoice-dollar text-primary me-2"></i>
                                 <?= $es_master ? 'Panel Administrativo - Órdenes de Cobro WhatsApp' : 'Mis Órdenes de Cobro WhatsApp API' ?>
                             </h2>
@@ -204,8 +232,8 @@ if ($con) {
                     <!-- Barra de Filtros -->
                     <div class="card shadow-sm mb-3 border-0">
                         <div class="card-body py-3">
-                            <form id="formFiltrosOrdenesWaba" class="row g-2 align-items-end" autocomplete="off">
-                                <div class="col-md-3">
+                            <form id="formFiltrosOrdenesWaba" class="row g-2 align-items-end flex-wrap" autocomplete="off">
+                                <div class="col-12 col-sm-6 col-xl-3">
                                     <label for="filter_sede" class="form-label mb-1 fw-semibold small text-secondary">Sede / Sucursal</label>
                                     <select id="filter_sede" class="form-select" <?= !$es_master ? 'disabled' : '' ?>>
                                         <?php if ($es_master): ?>
@@ -218,7 +246,7 @@ if ($con) {
                                         <?php endforeach; ?>
                                     </select>
                                 </div>
-                                <div class="col-md-2">
+                                <div class="col-12 col-sm-6 col-xl-2">
                                     <label for="filter_estado" class="form-label mb-1 fw-semibold small text-secondary">Estado</label>
                                     <select id="filter_estado" class="form-select">
                                         <option value="">Todos los Estados</option>
@@ -228,17 +256,17 @@ if ($con) {
                                         <option value="FUSIONADO">FUSIONADO</option>
                                     </select>
                                 </div>
-                                <div class="col-md-2">
+                                <div class="col-12 col-sm-6 col-xl-2">
                                     <label for="filter_fecha_desde" class="form-label mb-1 fw-semibold small text-secondary">Fecha Desde</label>
                                     <input type="date" id="filter_fecha_desde" class="form-control" autocomplete="off">
                                 </div>
-                                <div class="col-md-2">
+                                <div class="col-12 col-sm-6 col-xl-2">
                                     <label for="filter_fecha_hasta" class="form-label mb-1 fw-semibold small text-secondary">Fecha Hasta</label>
                                     <input type="date" id="filter_fecha_hasta" class="form-control" autocomplete="off">
                                 </div>
-                                <div class="col-md-3 d-flex gap-2">
-                                    <button type="submit" id="btnFiltrar" class="btn btn-primary w-100 fw-semibold"><i class="fas fa-search me-1"></i>Buscar</button>
-                                    <button type="button" id="btnLimpiar" class="btn btn-outline-secondary w-100"><i class="fas fa-eraser me-1"></i>Limpiar</button>
+                                <div class="col-12 col-xl-3 d-flex flex-wrap gap-2">
+                                    <button type="submit" id="btnFiltrar" class="btn btn-primary fw-semibold waba-filter-action-btn"><i class="fas fa-search me-1"></i>Buscar</button>
+                                    <button type="button" id="btnLimpiar" class="btn btn-outline-secondary waba-filter-action-btn"><i class="fas fa-eraser me-1"></i>Limpiar</button>
                                 </div>
                             </form>
                         </div>
@@ -276,7 +304,7 @@ if ($con) {
                                 </table>
                             </div>
 
-                            <div class="d-flex justify-content-between align-items-center mt-3" id="paginationContainer" style="display:none !important;">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3" id="paginationContainer" style="display:none !important;">
                                 <span class="text-muted small" id="lblTotalRegistros">Mostrando 0 registros</span>
                                 <nav>
                                     <ul class="pagination pagination-sm mb-0" id="ulPagination">

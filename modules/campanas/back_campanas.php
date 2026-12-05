@@ -984,6 +984,8 @@ switch ($action) {
             'tasa_respuesta_pct' => 0.0
         ];
 
+        $estado_mora_sede = null;
+
         if ($filtro_sede > 0) {
             // Mapa de teléfonos que recibieron campaña MARKETING en las últimas 24h sin responder (Error 131049)
             $fatiga_24h_map = [];
@@ -1135,6 +1137,9 @@ switch ($action) {
                 recalcularMetricasCampana($con, $id_rec);
             }
 
+            // Evaluar y sincronizar mora de la sede ANTES de consultar $campanas para reflejar SUSPENDIDA_POR_MORA o reactivaciones desde la primera carga
+            $estado_mora_sede = WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $filtro_sede, $id_usuario);
+
             $stmtCamp = $con->prepare(
                 'SELECT c.*, s.nombre_sede, l.numero_telefono AS linea_telefono
                  FROM campanas_difusion c
@@ -1186,11 +1191,6 @@ switch ($action) {
                 $kpis['tasa_respuesta_pct'] = round(($kpis['total_respondidos'] / $kpis['total_enviados']) * 100, 1);
             }
             $kpis['costo_total_usd'] = round($kpis['costo_total_usd'], 4);
-        }
-
-        $estado_mora_sede = null;
-        if ($filtro_sede > 0) {
-            $estado_mora_sede = WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $filtro_sede, $id_usuario);
         }
 
         echo json_encode([
@@ -3609,6 +3609,16 @@ switch ($action) {
                     $err_full,
                     $id_usuario
                 );
+                registrar_auditoria(
+                    'campanas',
+                    'PAUSAR_CAMPANA_FALLO_PAGO_131042',
+                    "Campaña #{$id_campana} pausada automáticamente (PAUSADA_FALLO_PAGO) tras rechazo financiero Meta 131042 en {$telefono_limpio}",
+                    ['id_campana' => $id_campana, 'estado' => $camp['estado'] ?? null, 'id_destinatario' => $id_destinatario],
+                    ['id_campana' => $id_campana, 'estado' => 'PAUSADA_FALLO_PAGO', 'id_destinatario' => $id_destinatario, 'estado_envio' => $estado_fallo, 'costo_usd' => 0.0000],
+                    $con,
+                    $id_usuario,
+                    $id_sede
+                );
                 echo json_encode([
                     'status'          => 'payment_failed',
                     'code'            => 'META_PAYMENT_ISSUE_131042',
@@ -3759,7 +3769,10 @@ switch ($action) {
             exit;
         }
 
+        $hubo_mutacion = false;
+
         if ($camp['estado'] === 'PAUSADA_FALLO_PAGO') {
+            $estado_previo_pago = $camp['estado'];
             $estReact = (intval($camp['piloto_automatico'] ?? 1) === 1) ? 'PILOTO_AUTOMATICO' : 'APROBADA_EN_PROCESO';
             $stmtReanPago = $con->prepare('UPDATE campanas_difusion SET estado = ? WHERE id = ?');
             if ($stmtReanPago) {
@@ -3768,9 +3781,18 @@ switch ($action) {
                 $stmtReanPago->close();
             }
             $camp['estado'] = $estReact;
+            $hubo_mutacion = true;
+            registrar_auditoria(
+                'campanas',
+                'REACTIVAR_CAMPANA_COLA',
+                "Campaña #{$id_campana} reactivada desde {$estado_previo_pago} a {$estReact}",
+                ['id_campana' => $id_campana, 'estado' => $estado_previo_pago],
+                ['id_campana' => $id_campana, 'estado' => $estReact],
+                $con,
+                $id_usuario,
+                $id_sede
+            );
         }
-
-        $hubo_mutacion = false;
 
         if (!empty($_POST['hora_programada'])) {
             $hp_raw = trim((string)$_POST['hora_programada']);
@@ -3867,6 +3889,24 @@ switch ($action) {
         $disponibles_hoy = min(max(0, $limite_diario_sede - $enviados_hoy_sede), max(0, $tope_efectivo - $enviados_hoy_camp));
 
         if ($disponibles_hoy <= 0) {
+            if ($hubo_mutacion) {
+                registrar_auditoria(
+                    'campanas',
+                    'REANUDAR_COLA_CAMPANA',
+                    "Actualización de campaña #{$id_campana} al consultar cola (cupo diario agotado)",
+                    $camp_antes_q,
+                    [
+                        'id_campana' => $id_campana,
+                        'estado' => $camp['estado'],
+                        'hora_programada' => $camp['hora_programada'] ?? null,
+                        'header_imagen_path' => $camp['header_imagen_path'] ?? null,
+                        'encolados_lote' => 0
+                    ],
+                    $con,
+                    $id_usuario,
+                    $id_sede
+                );
+            }
             echo json_encode([
                 'status' => 'error',
                 'message' => "La campaña o sede ya completó su tanda diaria de hoy ({$tope_efectivo} mensajes/día). Queda en Piloto Automático para continuar en la siguiente jornada."

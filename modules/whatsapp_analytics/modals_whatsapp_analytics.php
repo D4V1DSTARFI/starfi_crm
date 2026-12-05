@@ -83,7 +83,7 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label" for="configValorTarifa">Valor Numérico</label>
-                                <input type="number" id="configValorTarifa" class="form-control" step="0.01" value="10.00" autocomplete="off">
+                                <input type="number" id="configValorTarifa" class="form-control" step="0.01" min="0" value="10.00" autocomplete="off">
                             </div>
                         </div>
                         <div class="row mb-3">
@@ -101,7 +101,7 @@
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label" for="configLimiteFacturacion">Límite Anticipado (USD)</label>
-                                <input type="number" id="configLimiteFacturacion" class="form-control" step="0.01" value="0.00" autocomplete="off" title="Si se supera este costo Meta, se factura automáticamente.">
+                                <input type="number" id="configLimiteFacturacion" class="form-control" step="0.01" min="0" value="0.00" autocomplete="off" title="Si se supera este costo Meta, se factura automáticamente.">
                                 <small class="text-muted">0 = Desactivado</small>
                             </div>
                         </div>

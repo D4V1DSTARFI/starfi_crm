@@ -10,6 +10,7 @@ date_default_timezone_set('America/Caracas');
 require_once __DIR__ . '/../../core/auth.php';
 require_once __DIR__ . '/../../core/audit.php';
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../core/services/WabaBillingGuardService.php';
 
 requireAuth();
 requirePermission('whatsapp_analytics');
@@ -42,6 +43,56 @@ function wa_analytics_check_exists(mysqli $con, string $sqlStatic): bool {
     $ok = ($res && $res->num_rows > 0);
     $stmt->close();
     return $ok;
+}
+
+function wa_analytics_apply_sede_tariff(array $catCosts, int $enviadosCount, array $tarifaCfg): array {
+    $cats = ['MARKETING', 'UTILITY', 'AUTHENTICATION', 'SERVICE'];
+    $cleanBase = [];
+    $totalBase = 0.0;
+    foreach ($cats as $k) {
+        $c = max(0.0, floatval($catCosts[$k] ?? 0.0));
+        $cleanBase[$k] = $c;
+        $totalBase += $c;
+    }
+    $tipo = strtoupper(trim((string)($tarifaCfg['tipo_tarifa'] ?? 'PORCENTAJE')));
+    $valor = max(0.0, floatval($tarifaCfg['valor'] ?? 10.0));
+
+    $factor = 1.10;
+    if ($tipo === 'PORCENTAJE') {
+        $factor = 1.0 + ($valor / 100.0);
+    } elseif ($tipo === 'PORCENTAJE_VOLUMEN') {
+        $p = $enviadosCount > 1000 ? ($valor / 2.0) : $valor;
+        $factor = 1.0 + ($p / 100.0);
+    }
+
+    $cargosCat = [];
+    $totalFinal = 0.0;
+    if ($tipo === 'FIJA' && $enviadosCount > 0) {
+        $margenFijo = $enviadosCount * $valor;
+        $totalFinal = $totalBase + $margenFijo;
+        $ratio = $totalBase > 0 ? ($totalFinal / $totalBase) : 1.0;
+        foreach ($cats as $k) {
+            $cargosCat[$k] = round($cleanBase[$k] * $ratio, 4);
+        }
+        if ($totalBase <= 0 && $totalFinal > 0) {
+            $cargosCat['MARKETING'] = round($totalFinal, 4);
+        }
+    } else {
+        foreach ($cats as $k) {
+            $cargosCat[$k] = round($cleanBase[$k] * $factor, 4);
+            $totalFinal += $cargosCat[$k];
+        }
+    }
+    return [
+        'total_base_usd'  => round($totalBase, 4),
+        'total_final_usd' => round(max($totalBase, $totalFinal), 2),
+        'por_categoria'   => [
+            'MARKETING'      => round($cargosCat['MARKETING'] ?? 0.0, 2),
+            'UTILITY'        => round($cargosCat['UTILITY'] ?? 0.0, 2),
+            'AUTHENTICATION' => round($cargosCat['AUTHENTICATION'] ?? 0.0, 2),
+            'SERVICE'        => round($cargosCat['SERVICE'] ?? 0.0, 2),
+        ],
+    ];
 }
 
 $action = trim((string)($_POST['action'] ?? ''));
@@ -355,27 +406,179 @@ if ($action === 'get_analytics') {
         $stmtAud->close();
     }
 
-    $tarifa_config = ['tipo_tarifa' => 'PORCENTAJE', 'valor' => 10.00];
-    if ($id_sede > 0 && wa_analytics_check_exists($con, "SHOW COLUMNS FROM `waba_tarifas_sede` LIKE 'tipo_tarifa'")) {
-        $stmt = $con->prepare("SELECT tipo_tarifa, valor FROM waba_tarifas_sede WHERE id_sede = ? LIMIT 1");
-        if ($stmt) {
-            $stmt->bind_param("i", $id_sede);
-            $stmt->execute();
-            $res_t = $stmt->get_result();
-            if ($res_t && ($row_t = $res_t->fetch_assoc())) {
-                $tarifa_config = $row_t;
+    // Extraer costos reportados por Meta pricing_analytics (si existen) para reconciliar en servidor
+    $meta_api_cost_cat = ['MARKETING' => 0.0, 'UTILITY' => 0.0, 'AUTHENTICATION' => 0.0, 'SERVICE' => 0.0];
+    if (isset($resp['pricing_analytics']['data'][0]['data_points']) && is_array($resp['pricing_analytics']['data'][0]['data_points'])) {
+        foreach ($resp['pricing_analytics']['data'][0]['data_points'] as $dpMeta) {
+            $volDp  = floatval($dpMeta['volume'] ?? 0);
+            $costDp = isset($dpMeta['cost']) ? floatval($dpMeta['cost']) : ($volDp * floatval($dpMeta['rate'] ?? 0));
+            if ($costDp > 0) {
+                $catDp = strtoupper((string)($dpMeta['pricing_category'] ?? ($dpMeta['conversation_category'] ?? 'MARKETING')));
+                if (!isset($meta_api_cost_cat[$catDp])) {
+                    $catDp = 'MARKETING';
+                }
+                $meta_api_cost_cat[$catDp] += $costDp;
             }
-            $stmt->close();
         }
     }
 
-    echo json_encode([
-        'status'        => 'success',
-        'is_master'     => $es_master,
-        'data'          => $resp,
-        'local_audit'   => $local_audit,
-        'tarifa_config' => $tarifa_config,
-    ]);
+    $tarifa_config = ['tipo_tarifa' => 'PORCENTAJE', 'valor' => 10.00];
+    if ($id_sede > 0) {
+        $cfgSede = WabaBillingGuardService::getSedeBillingConfig($con, $id_sede);
+        $tarifa_config = [
+            'tipo_tarifa' => $cfgSede['tipo_tarifa'],
+            'valor'       => $cfgSede['valor'],
+        ];
+        $mergedCatBase = [];
+        foreach (['MARKETING', 'UTILITY', 'AUTHENTICATION', 'SERVICE'] as $ck) {
+            $mergedCatBase[$ck] = max(
+                floatval($meta_api_cost_cat[$ck] ?? 0.0),
+                floatval($local_audit['costo_local_por_categoria'][$ck] ?? 0.0)
+            );
+        }
+        $commercial_summary = wa_analytics_apply_sede_tariff($mergedCatBase, intval($local_audit['enviados']), $tarifa_config);
+    } else {
+        // Vista Global (id_sede === 0): sumar el monto comercial calculado con la tarifa REAL configurada de cada sede activa
+        $totFinalGlobal = 0.0;
+        $totBaseGlobal  = 0.0;
+        $catFinalGlobal = ['MARKETING' => 0.0, 'UTILITY' => 0.0, 'AUTHENTICATION' => 0.0, 'SERVICE' => 0.0];
+
+        $sedesIds = [];
+        $stSedes = $con->prepare("SELECT id FROM sedes WHERE estado = 'ACTIVO' ORDER BY id ASC");
+        if ($stSedes && $stSedes->execute()) {
+            $rSd = $stSedes->get_result();
+            while ($rSd && ($rwSd = $rSd->fetch_assoc())) {
+                $sedesIds[] = intval($rwSd['id']);
+            }
+            $stSedes->close();
+        }
+        foreach ($sedesIds as $sidItem) {
+            $concSede = function_exists('conciliar_consumo_sede') ? null : null;
+            $cfgItem = WabaBillingGuardService::getSedeBillingConfig($con, $sidItem);
+            // Calcular consumo local por categoría de esta sede en el rango
+            $catBaseSede = ['MARKETING' => 0.0, 'UTILITY' => 0.0, 'AUTHENTICATION' => 0.0, 'SERVICE' => 0.0];
+            $envSede = 0;
+
+            if ($has_camp_table) {
+                $catExprS  = isset($campCols['template_category']) ? "c.template_category" : (isset($campCols['categoria_meta']) ? "c.categoria_meta" : "''");
+                $dateCampS = isset($campCols['fecha_creacion']) ? "c.fecha_creacion" : "c.created_at";
+                $costExprS = isset($destCols['costo_usd'])
+                    ? "CASE WHEN d.costo_usd > 0 THEN d.costo_usd WHEN c.costo_unitario_usd > 0 THEN c.costo_unitario_usd ELSE 0.0700 END"
+                    : "CASE WHEN c.costo_unitario_usd > 0 THEN c.costo_unitario_usd ELSE 0.0700 END";
+                $sedeCondS = isset($destCols['id_sede']) ? "(d.id_sede = ? OR (d.id_sede = 0 AND c.id_sede = ?))" : "c.id_sede = ?";
+                $stCaS = $con->prepare(
+                    "SELECT UPPER(COALESCE(NULLIF($catExprS, ''), 'MARKETING')) AS cat, COUNT(d.id) AS total, SUM($costExprS) AS costo_sum
+                     FROM campanas_difusion_destinatarios d
+                     LEFT JOIN campanas_difusion c ON d.id_campana = c.id
+                     WHERE d.estado_envio IN ('ENVIADO', 'ENTREGADO', 'LEIDO', 'RESPONDIDO')
+                       AND ((d.fecha_envio >= ? AND d.fecha_envio <= ?) OR (d.fecha_envio IS NULL AND $dateCampS >= ? AND $dateCampS <= ?))
+                       AND $sedeCondS
+                     GROUP BY cat"
+                );
+                if ($stCaS) {
+                    if (isset($destCols['id_sede'])) {
+                        $stCaS->bind_param("ssssii", $desde_dt, $hasta_dt, $desde_dt, $hasta_dt, $sidItem, $sidItem);
+                    } else {
+                        $stCaS->bind_param("ssssi", $desde_dt, $hasta_dt, $desde_dt, $hasta_dt, $sidItem);
+                    }
+                    $stCaS->execute();
+                    $rCaS = $stCaS->get_result();
+                    while ($rCaS && ($rwCaS = $rCaS->fetch_assoc())) {
+                        $ckS = $rwCaS['cat'] ?: 'MARKETING';
+                        if (!isset($catBaseSede[$ckS])) $ckS = 'MARKETING';
+                        $envSede += intval($rwCaS['total']);
+                        $catBaseSede[$ckS] += floatval($rwCaS['costo_sum']);
+                    }
+                    $stCaS->close();
+                }
+            }
+
+            $stMs = $con->prepare(
+                "SELECT UPPER(COALESCE(NULLIF(m.categoria_meta, ''), 'SERVICE')) AS cat, COUNT(*) AS total, SUM(COALESCE(m.costo_meta_estimado, 0)) AS costo_est
+                 FROM mensajes_y_eventos m
+                 JOIN conversaciones c ON m.id_conversacion = c.id
+                 JOIN lineas_whatsapp l ON c.id_linea = l.id
+                 WHERE m.timestamp >= ? AND m.timestamp <= ? AND l.id_sede = ? AND m.origen != 'CLIENTE' AND COALESCE(m.estado_envio, '') != 'FALLIDO' $exclude_wamid
+                 GROUP BY cat"
+            );
+            if ($stMs) {
+                $msTypes = "ssi";
+                $msParams = [$desde_dt, $hasta_dt, $sidItem];
+                if ($has_camp_table && !empty($camp_ids_active)) {
+                    foreach ($camp_ids_active as $cidInt) {
+                        $msTypes .= "i";
+                        $msParams[] = intval($cidInt);
+                    }
+                }
+                $stMs->bind_param($msTypes, ...$msParams);
+                $stMs->execute();
+                $rMs = $stMs->get_result();
+                while ($rMs && ($rwMs = $rMs->fetch_assoc())) {
+                    $ckM = $rwMs['cat'] ?: 'SERVICE';
+                    if (!isset($catBaseSede[$ckM])) $ckM = 'SERVICE';
+                    $envSede += intval($rwMs['total']);
+                    $catBaseSede[$ckM] += floatval($rwMs['costo_est']);
+                }
+                $stMs->close();
+            }
+
+            if ($envSede > 0 || array_sum($catBaseSede) > 0) {
+                $calcItem = wa_analytics_apply_sede_tariff($catBaseSede, $envSede, $cfgItem);
+                $totBaseGlobal  += $calcItem['total_base_usd'];
+                $totFinalGlobal += $calcItem['total_final_usd'];
+                foreach ($catFinalGlobal as $ckG => $_) {
+                    $catFinalGlobal[$ckG] += $calcItem['por_categoria'][$ckG];
+                }
+            }
+        }
+
+        // Si Meta API reportó consumo mayor al consolidado local, aplicar margen promedio/por defecto al remanente
+        $metaApiTotalSum = array_sum($meta_api_cost_cat);
+        if ($metaApiTotalSum > $totBaseGlobal) {
+            $effFactor = $totBaseGlobal > 0 ? ($totFinalGlobal / $totBaseGlobal) : 1.10;
+            foreach (['MARKETING', 'UTILITY', 'AUTHENTICATION', 'SERVICE'] as $ckG) {
+                $locCat = floatval($local_audit['costo_local_por_categoria'][$ckG] ?? 0.0);
+                if ($meta_api_cost_cat[$ckG] > $locCat) {
+                    $delta = ($meta_api_cost_cat[$ckG] - $locCat) * $effFactor;
+                    $catFinalGlobal[$ckG] += $delta;
+                    $totFinalGlobal       += $delta;
+                }
+            }
+            $totBaseGlobal = $metaApiTotalSum;
+        }
+
+        $commercial_summary = [
+            'total_base_usd'  => round($totBaseGlobal, 4),
+            'total_final_usd' => round($totFinalGlobal, 2),
+            'por_categoria'   => [
+                'MARKETING'      => round($catFinalGlobal['MARKETING'], 2),
+                'UTILITY'        => round($catFinalGlobal['UTILITY'], 2),
+                'AUTHENTICATION' => round($catFinalGlobal['AUTHENTICATION'], 2),
+                'SERVICE'        => round($catFinalGlobal['SERVICE'], 2),
+            ],
+        ];
+    }
+
+    if (!$es_master) {
+        unset($local_audit['costo_local_por_categoria']);
+        if (is_array($resp)) {
+            unset($resp['pricing_analytics']);
+        }
+        unset($commercial_summary['total_base_usd']);
+    }
+
+    $payloadOut = [
+        'status'             => 'success',
+        'is_master'          => $es_master,
+        'data'               => $resp,
+        'local_audit'        => $local_audit,
+        'commercial_summary' => $commercial_summary,
+    ];
+    if ($es_master) {
+        $payloadOut['tarifa_config'] = $tarifa_config;
+    }
+
+    echo json_encode($payloadOut);
     exit;
 }
 

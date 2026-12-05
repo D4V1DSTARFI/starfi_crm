@@ -142,11 +142,11 @@ if ($con) {
                         </div>
                         <div class="filter-group">
                             <label for="filterFechaDesde">Fecha Desde</label>
-                            <input type="date" id="filterFechaDesde" class="filter-control" value="<?= htmlspecialchars(date('Y-m-d', strtotime('-7 days')), ENT_QUOTES, 'UTF-8') ?>">
+                            <input type="date" id="filterFechaDesde" autocomplete="off" class="filter-control" value="<?= htmlspecialchars(date('Y-m-d', strtotime('-7 days')), ENT_QUOTES, 'UTF-8') ?>">
                         </div>
                         <div class="filter-group">
                             <label for="filterFechaHasta">Fecha Hasta</label>
-                            <input type="date" id="filterFechaHasta" class="filter-control" value="<?= htmlspecialchars(date('Y-m-d'), ENT_QUOTES, 'UTF-8') ?>">
+                            <input type="date" id="filterFechaHasta" autocomplete="off" class="filter-control" value="<?= htmlspecialchars(date('Y-m-d'), ENT_QUOTES, 'UTF-8') ?>">
                         </div>
                         <button type="submit" id="btnApplyFilters" class="btn btn-primary px-4 fw-bold shadow-sm" style="height: 38px; background-color: #1877f2; border-color: #1877f2;">
                             <i class="fa-solid fa-sync me-2"></i>Actualizar

@@ -309,7 +309,7 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label small fw-semibold" for="ordCfgValorTarifa">Valor del Margen</label>
-                                <input type="number" id="ordCfgValorTarifa" class="form-control" step="0.01" value="10.00" autocomplete="off">
+                                <input type="number" id="ordCfgValorTarifa" class="form-control" step="0.01" min="0" value="10.00" autocomplete="off">
                             </div>
                         </div>
 

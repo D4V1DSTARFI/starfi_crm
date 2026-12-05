@@ -1343,3 +1343,136 @@ if (!function_exists('starfi_persist_media_cache')) {
         return (bool)$ok;
     }
 }
+
+if (!function_exists('starfi_fit_pdf_box')) {
+    /**
+     * Calcula dimensiones proporcionales estrictas dentro de un bounding box (maxW x maxH en mm) para FPDF.
+     */
+    function starfi_fit_pdf_box($imgW, $imgH, $maxW, $maxH) {
+        $w = max(1.0, (float)$imgW);
+        $h = max(1.0, (float)$imgH);
+        $mw = max(1.0, (float)$maxW);
+        $mh = max(1.0, (float)$maxH);
+        $scale = min($mw / $w, $mh / $h);
+        return [
+            'w' => round(max(1.0, $w * $scale), 3),
+            'h' => round(max(1.0, $h * $scale), 3),
+        ];
+    }
+}
+
+if (!function_exists('starfi_resolve_pdf_embeddable_image')) {
+    /**
+     * Normaliza imágenes (PNG entrelazado Adam7, 16-bit, RGBA, JPEG CMYK de 4 canales y WEBP)
+     * a archivos planos RGB 8-bit compatibles con FPDF 1.85 y PHP 7.4 / 8.x.
+     */
+    function starfi_resolve_pdf_embeddable_image($absPath, array &$tempFilesCollector) {
+        $absPath = (string)$absPath;
+        if ($absPath === '' || !is_file($absPath) || !is_readable($absPath)) {
+            return ['path' => '', 'type' => '', 'width' => 0, 'height' => 0];
+        }
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mime = strtolower(trim((string)@$finfo->file($absPath)));
+        $noInterlaceArg = (PHP_VERSION_ID >= 80000) ? false : 0;
+
+        if ($mime === 'image/png') {
+            $hdr = (string)@file_get_contents($absPath, false, null, 0, 32);
+            if (strlen($hdr) < 29 || substr($hdr, 0, 8) !== "\x89PNG\r\n\x1a\n") {
+                return ['path' => '', 'type' => '', 'width' => 0, 'height' => 0];
+            }
+            $bitDepth  = ord($hdr[24]);
+            $colorType = ord($hdr[25]);
+            $interlace = ord($hdr[28]);
+            $infoOrig  = @getimagesize($absPath);
+            $origW     = is_array($infoOrig) ? max(1, intval($infoOrig[0] ?? 1)) : 1;
+            $origH     = is_array($infoOrig) ? max(1, intval($infoOrig[1] ?? 1)) : 1;
+
+            if ($bitDepth <= 8 && $interlace === 0 && in_array($colorType, [0, 2, 3], true)) {
+                return ['path' => $absPath, 'type' => 'PNG', 'width' => $origW, 'height' => $origH];
+            }
+            if (function_exists('imagecreatefrompng') && function_exists('imagepng')) {
+                $im = @imagecreatefrompng($absPath);
+                if ($im) {
+                    $srcW = max(1, imagesx($im));
+                    $srcH = max(1, imagesy($im));
+                    $maxDim = 900;
+                    if ($srcW > $maxDim || $srcH > $maxDim) {
+                        $scale = min($maxDim / $srcW, $maxDim / $srcH);
+                        $w = max(1, (int)round($srcW * $scale));
+                        $h = max(1, (int)round($srcH * $scale));
+                    } else {
+                        $w = $srcW;
+                        $h = $srcH;
+                    }
+                    $canvas = imagecreatetruecolor($w, $h);
+                    $white = imagecolorallocate($canvas, 255, 255, 255);
+                    imagefilledrectangle($canvas, 0, 0, $w, $h, $white);
+                    imagealphablending($canvas, true);
+                    imagecopyresampled($canvas, $im, 0, 0, 0, 0, $w, $h, $srcW, $srcH);
+                    @imageinterlace($canvas, $noInterlaceArg);
+                    $tmpPng = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_fpdf_png_' . bin2hex(random_bytes(6)) . '.png';
+                    if (@imagepng($canvas, $tmpPng, 6)) {
+                        imagedestroy($im);
+                        imagedestroy($canvas);
+                        $tempFilesCollector[] = $tmpPng;
+                        return ['path' => $tmpPng, 'type' => 'PNG', 'width' => $w, 'height' => $h];
+                    }
+                    imagedestroy($im);
+                    imagedestroy($canvas);
+                }
+            }
+            return ['path' => '', 'type' => '', 'width' => 0, 'height' => 0];
+        }
+
+        if ($mime === 'image/jpeg' || $mime === 'image/jpg') {
+            $imgInfo = @getimagesize($absPath);
+            $origW = is_array($imgInfo) ? max(1, intval($imgInfo[0] ?? 1)) : 1;
+            $origH = is_array($imgInfo) ? max(1, intval($imgInfo[1] ?? 1)) : 1;
+            if (is_array($imgInfo) && intval($imgInfo['channels'] ?? 3) === 4 && function_exists('imagecreatefromjpeg') && function_exists('imagejpeg')) {
+                $imJ = @imagecreatefromjpeg($absPath);
+                if ($imJ) {
+                    $w = max(1, imagesx($imJ));
+                    $h = max(1, imagesy($imJ));
+                    $canvas = imagecreatetruecolor($w, $h);
+                    imagecopy($canvas, $imJ, 0, 0, 0, 0, $w, $h);
+                    @imageinterlace($canvas, $noInterlaceArg);
+                    $tmpJpg = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_fpdf_cmyk_' . bin2hex(random_bytes(6)) . '.jpg';
+                    if (@imagejpeg($canvas, $tmpJpg, 92)) {
+                        imagedestroy($imJ);
+                        imagedestroy($canvas);
+                        $tempFilesCollector[] = $tmpJpg;
+                        return ['path' => $tmpJpg, 'type' => 'JPG', 'width' => $w, 'height' => $h];
+                    }
+                    imagedestroy($imJ);
+                    imagedestroy($canvas);
+                }
+                return ['path' => '', 'type' => '', 'width' => 0, 'height' => 0];
+            }
+            return ['path' => $absPath, 'type' => 'JPG', 'width' => $origW, 'height' => $origH];
+        }
+
+        if ($mime === 'image/webp' && function_exists('imagecreatefromwebp') && function_exists('imagejpeg')) {
+            $im = @imagecreatefromwebp($absPath);
+            if ($im) {
+                $w = max(1, imagesx($im));
+                $h = max(1, imagesy($im));
+                $canvas = imagecreatetruecolor($w, $h);
+                $white = imagecolorallocate($canvas, 255, 255, 255);
+                imagefilledrectangle($canvas, 0, 0, $w, $h, $white);
+                imagecopy($canvas, $im, 0, 0, 0, 0, $w, $h);
+                @imageinterlace($canvas, $noInterlaceArg);
+                $tmpJpg = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_fpdf_webp_' . bin2hex(random_bytes(6)) . '.jpg';
+                if (@imagejpeg($canvas, $tmpJpg, 90)) {
+                    imagedestroy($im);
+                    imagedestroy($canvas);
+                    $tempFilesCollector[] = $tmpJpg;
+                    return ['path' => $tmpJpg, 'type' => 'JPG', 'width' => $w, 'height' => $h];
+                }
+                imagedestroy($im);
+                imagedestroy($canvas);
+            }
+        }
+
+        return ['path' => '', 'type' => '', 'width' => 0, 'height' => 0];
+    }
+}

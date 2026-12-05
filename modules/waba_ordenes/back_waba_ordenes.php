@@ -367,7 +367,22 @@ function starfi_waba_http_request(string $url, array $headers = [], ?array $post
 /**
  * Normaliza los campos de una fila de waba_ordenes_cobro entre variantes de esquema.
  */
-function starfi_normalize_waba_order_row(array $row): array {
+function starfi_normalize_waba_order_row(array $row, ?mysqli $con = null, ?array $sedeCfg = null): array {
+    static $sedeCfgCache = [];
+    if ($con === null && isset($GLOBALS['con']) && ($GLOBALS['con'] instanceof mysqli)) {
+        $con = $GLOBALS['con'];
+    }
+    $idSedeNorm = intval($row['id_sede'] ?? 0);
+    if ($sedeCfg === null && $idSedeNorm > 0 && ($con instanceof mysqli) && class_exists('WabaBillingGuardService')) {
+        $cacheKey = spl_object_id($con) . ':' . $idSedeNorm;
+        if (!isset($sedeCfgCache[$cacheKey])) {
+            $sedeCfgCache[$cacheKey] = WabaBillingGuardService::getSedeBillingConfig($con, $idSedeNorm);
+        }
+        $sedeCfg = $sedeCfgCache[$cacheKey];
+    }
+    $diasGraciaNorm = isset($sedeCfg['dias_gracia']) ? max(0, intval($sedeCfg['dias_gracia'])) : 5;
+    $diasAvisoNorm  = isset($sedeCfg['dias_aviso_previo']) ? max(1, intval($sedeCfg['dias_aviso_previo'])) : 2;
+
     if (!isset($row['mensajes_totales']) && isset($row['total_mensajes'])) {
         $row['mensajes_totales'] = intval($row['total_mensajes']);
     }
@@ -391,12 +406,12 @@ function starfi_normalize_waba_order_row(array $row): array {
     $row['comprobante_url']  = starfi_waba_receipt_secure_url($compRel);
 
     $emisionRaw = !empty($row['fecha_emision'])
-        ? (string)$row['fecha_emision']
+        ? substr((string)$row['fecha_emision'], 0, 10)
         : (!empty($row['created_at']) ? substr((string)$row['created_at'], 0, 10) : date('Y-m-d'));
     $emisionYmd = strtotime($emisionRaw) ? date('Y-m-d', strtotime($emisionRaw)) : date('Y-m-d');
     $vencYmd = (!empty($row['fecha_vencimiento']) && strtotime((string)$row['fecha_vencimiento']))
         ? date('Y-m-d', strtotime((string)$row['fecha_vencimiento']))
-        : date('Y-m-d', strtotime($emisionYmd . ' + 5 days'));
+        : date('Y-m-d', strtotime($emisionYmd . ' + ' . $diasGraciaNorm . ' days'));
 
     $row['fecha_emision']     = $emisionYmd;
     $row['fecha_vencimiento'] = $vencYmd;
@@ -405,7 +420,7 @@ function starfi_normalize_waba_order_row(array $row): array {
     $estUpper = strtoupper(trim((string)($row['estado'] ?? 'PENDIENTE')));
     $hoyYmd   = date('Y-m-d');
     $row['es_vencida'] = (in_array($estUpper, ['PENDIENTE', 'EN_REVISION'], true) && $vencYmd < $hoyYmd) ? 1 : 0;
-    $row['por_vencer'] = ($estUpper === 'PENDIENTE' && $vencYmd >= $hoyYmd && $vencYmd <= date('Y-m-d', strtotime($hoyYmd . ' + 2 days'))) ? 1 : 0;
+    $row['por_vencer'] = ($estUpper === 'PENDIENTE' && $vencYmd >= $hoyYmd && $vencYmd <= date('Y-m-d', strtotime($hoyYmd . ' + ' . $diasAvisoNorm . ' days'))) ? 1 : 0;
 
     return $row;
 }
@@ -1303,6 +1318,7 @@ function conciliar_consumo_sede($con, $id_sede, $fecha_desde, $fecha_hasta) {
         $cat_details['MARKETING']['pagados'] = $mensajes_totales;
     }
 
+    $valor_tarifa = max(0.0, floatval($valor_tarifa));
     if ($tipo_tarifa === 'PORCENTAJE') {
         $costo_final = $costo_meta_total * (1 + ($valor_tarifa / 100));
         $margen      = $costo_final - $costo_meta_total;
@@ -1317,6 +1333,8 @@ function conciliar_consumo_sede($con, $id_sede, $fecha_desde, $fecha_hasta) {
         $costo_final = $costo_meta_total * 1.10;
         $margen      = $costo_final - $costo_meta_total;
     }
+    $margen      = max(0.0, $margen);
+    $costo_final = max($costo_meta_total, $costo_final);
 
     return [
         'status'           => 'success',
@@ -1445,40 +1463,66 @@ function starfi_notify_waba_order(
             }
 
             $urlW = "https://graph.facebook.com/v23.0/" . rawurlencode((string)$l['meta_app_id']) . "/messages";
-            $payloadW = [
-                'messaging_product' => 'whatsapp',
-                'to'                => $gerenteTel,
-                'type'              => 'template',
-                'template'          => [
-                    'name'       => 'notificacion_orden_cobro',
-                    'language'   => ['code' => 'es'],
-                    'components' => [[
-                        'type'       => 'body',
-                        'parameters' => [
-                            ['type' => 'text', 'text' => $gerenteNombre],
-                            ['type' => 'text', 'text' => strval($id_orden)],
-                            ['type' => 'text', 'text' => $nombreSede],
-                            ['type' => 'text', 'text' => $fecha_desde],
-                            ['type' => 'text', 'text' => $fecha_hasta],
-                            ['type' => 'text', 'text' => $montoFmt],
-                        ],
-                    ]],
-                ],
-            ];
-
-            $respDec = starfi_waba_http_request($urlW, $headersJson, $payloadW);
-            if (is_array($respDec) && isset($respDec['messages'])) {
-                $notificado = 1;
-            } else {
-                $payloadText = [
+            $metaPaymentBlocked = false;
+            if ($modoNorm === 'POR_VENCER') {
+                // En POR_VENCER priorizamos mensaje preventivo explícito con $fecha_vencimiento sin invocar plantilla de emisión
+                $payloadTextPre = [
                     'messaging_product' => 'whatsapp',
                     'to'                => $gerenteTel,
                     'type'              => 'text',
                     'text'              => ['body' => $msg],
                 ];
-                $respDec2 = starfi_waba_http_request($urlW, $headersJson, $payloadText);
-                if (is_array($respDec2) && isset($respDec2['messages'])) {
+                $respPre = starfi_waba_http_request($urlW, $headersJson, $payloadTextPre);
+                if (is_array($respPre) && isset($respPre['messages'])) {
                     $notificado = 1;
+                } elseif (is_array($respPre) && WabaBillingGuardService::isMetaPaymentError(0, '', $respPre)) {
+                    $metaPaymentBlocked = true;
+                    WabaBillingGuardService::handleMetaPaymentFailure($con, $id_sede, 0, 'waba_ordenes_notify', 'Error Meta 131042 en aviso POR_VENCER', null, false);
+                }
+            } else {
+                $hastaConVenc = $fecha_hasta . ' (Vence: ' . $fecha_vencimiento . ')';
+                $payloadW = [
+                    'messaging_product' => 'whatsapp',
+                    'to'                => $gerenteTel,
+                    'type'              => 'template',
+                    'template'          => [
+                        'name'       => 'notificacion_orden_cobro',
+                        'language'   => ['code' => 'es'],
+                        'components' => [[
+                            'type'       => 'body',
+                            'parameters' => [
+                                ['type' => 'text', 'text' => $gerenteNombre],
+                                ['type' => 'text', 'text' => strval($id_orden)],
+                                ['type' => 'text', 'text' => $nombreSede],
+                                ['type' => 'text', 'text' => $fecha_desde],
+                                ['type' => 'text', 'text' => $hastaConVenc],
+                                ['type' => 'text', 'text' => $montoFmt],
+                            ],
+                        ]],
+                    ],
+                ];
+
+                $respDec = starfi_waba_http_request($urlW, $headersJson, $payloadW);
+                if (is_array($respDec) && isset($respDec['messages'])) {
+                    $notificado = 1;
+                } elseif (is_array($respDec) && WabaBillingGuardService::isMetaPaymentError(0, '', $respDec)) {
+                    $metaPaymentBlocked = true;
+                    WabaBillingGuardService::handleMetaPaymentFailure($con, $id_sede, 0, 'waba_ordenes_notify', 'Error Meta 131042 al notificar orden WABA', null, false);
+                }
+
+                if ($notificado === 0 && !$metaPaymentBlocked) {
+                    $payloadText = [
+                        'messaging_product' => 'whatsapp',
+                        'to'                => $gerenteTel,
+                        'type'              => 'text',
+                        'text'              => ['body' => $msg],
+                    ];
+                    $respDec2 = starfi_waba_http_request($urlW, $headersJson, $payloadText);
+                    if (is_array($respDec2) && isset($respDec2['messages'])) {
+                        $notificado = 1;
+                    } elseif (is_array($respDec2) && WabaBillingGuardService::isMetaPaymentError(0, '', $respDec2)) {
+                        WabaBillingGuardService::handleMetaPaymentFailure($con, $id_sede, 0, 'waba_ordenes_notify', 'Error Meta 131042 en fallback texto orden WABA', null, false);
+                    }
                 }
             }
         }
@@ -1502,6 +1546,9 @@ function starfi_notify_waba_order(
             $bannerBg = '#2b6cb0';
         }
         $codigoDoc = "NC-" . date('Y') . "-" . str_pad((string)$id_orden, 4, '0', STR_PAD_LEFT);
+        $introEmailHtml = ($modoNorm === 'POR_VENCER')
+            ? "Recordatorio preventivo: la siguiente orden de cobro de la sede <strong>" . htmlspecialchars($nombreSede, ENT_QUOTES, 'UTF-8') . "</strong> está próxima a vencer el <strong>" . htmlspecialchars($fecha_vencimiento, ENT_QUOTES, 'UTF-8') . "</strong>:"
+            : "Detalle de la orden de cobro para la sede <strong>" . htmlspecialchars($nombreSede, ENT_QUOTES, 'UTF-8') . "</strong> correspondiente al servicio oficial de mensajería WhatsApp Cloud API:";
         $htmlMsg = "
         <div style='font-family: Segoe UI, Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;'>
             <div style='background-color: {$bannerBg}; color: white; padding: 20px; text-align: center;'>
@@ -1510,7 +1557,7 @@ function starfi_notify_waba_order(
             </div>
             <div style='padding: 30px; background-color: #ffffff;'>
                 <p style='font-size: 16px; color: #333;'>Hola <strong>" . htmlspecialchars($gerenteNombre, ENT_QUOTES, 'UTF-8') . "</strong>,</p>
-                <p style='color: #4a5568; line-height: 1.6;'>Detalle de la orden de cobro para la sede <strong>" . htmlspecialchars($nombreSede, ENT_QUOTES, 'UTF-8') . "</strong> correspondiente al servicio oficial de mensajería WhatsApp Cloud API:</p>
+                <p style='color: #4a5568; line-height: 1.6;'>{$introEmailHtml}</p>
                 <div style='background-color: #f7fafc; border-left: 4px solid {$bannerBg}; padding: 15px; margin: 20px 0;'>
                     <p style='margin: 0 0 8px 0;'><strong>Orden #:</strong> " . htmlspecialchars($codigoDoc, ENT_QUOTES, 'UTF-8') . "</p>
                     <p style='margin: 0 0 8px 0;'><strong>Periodo Facturado:</strong> " . htmlspecialchars($fecha_desde, ENT_QUOTES, 'UTF-8') . " al " . htmlspecialchars($fecha_hasta, ENT_QUOTES, 'UTF-8') . "</p>
@@ -1963,6 +2010,7 @@ if (in_array($action, $ordenes_module_actions, true) && !hasPermission('waba_ord
 $master_only_actions = [
     'get_sede_config',
     'save_sede_config',
+    'save_tarifa',
     'check_last_order',
     'generate_order',
     'emitir_orden',
@@ -1996,10 +2044,11 @@ if ($action === 'get_sede_config') {
     exit;
 }
 
-if ($action === 'save_sede_config') {
+if ($action === 'save_sede_config' || $action === 'save_tarifa') {
     $id_sede = intval($_POST['id_sede'] ?? 0);
     if ($id_sede <= 0) {
-        echo json_encode(['status' => 'error', 'message' => 'Sede no válida.']);
+        http_response_code(400);
+        echo json_encode(['status' => 'error', 'success' => false, 'message' => 'Sede no válida.']);
         exit;
     }
     $gerente_nombre      = trim((string)($_POST['gerente_nombre'] ?? ''));
@@ -2010,8 +2059,25 @@ if ($action === 'save_sede_config') {
         $pref_not_cobro = 'WHATSAPP';
     }
     $tipo_tarifa         = strtoupper(trim((string)($_POST['tipo_tarifa'] ?? 'PORCENTAJE')));
-    $valor               = floatval($_POST['valor'] ?? 10.00);
-    $limite_facturacion  = max(0.0, floatval($_POST['limite_facturacion'] ?? 0.00));
+    if (!in_array($tipo_tarifa, ['PORCENTAJE', 'FIJA', 'PORCENTAJE_VOLUMEN'], true)) {
+        http_response_code(400);
+        echo json_encode(['status' => 'error', 'success' => false, 'message' => 'El tipo de tarifa indicado no es válido.']);
+        exit;
+    }
+    $raw_valor           = $_POST['valor'] ?? 10.00;
+    if (!is_numeric($raw_valor) || floatval($raw_valor) < 0) {
+        http_response_code(400);
+        echo json_encode(['status' => 'error', 'success' => false, 'message' => 'El valor de la tarifa no puede ser negativo.']);
+        exit;
+    }
+    $valor               = floatval($raw_valor);
+    $raw_limite          = $_POST['limite_facturacion'] ?? 0.00;
+    if (!is_numeric($raw_limite) || floatval($raw_limite) < 0) {
+        http_response_code(400);
+        echo json_encode(['status' => 'error', 'success' => false, 'message' => 'El límite de facturación no puede ser negativo.']);
+        exit;
+    }
+    $limite_facturacion  = floatval($raw_limite);
     $notas               = trim((string)($_POST['notas'] ?? ''));
 
     $prevCfg = WabaBillingGuardService::getSedeBillingConfig($con, $id_sede);
@@ -2188,6 +2254,35 @@ if ($action === 'generate_order' || $action === 'emitir_orden') {
     $fecha_hasta = trim((string)($_POST['fecha_hasta'] ?? ''));
     $orden_pendiente_id = !empty($_POST['orden_pendiente_id']) ? intval($_POST['orden_pendiente_id']) : null;
 
+    if ($orden_pendiente_id === null && $id_sede > 0 && $fecha_desde !== '' && $fecha_hasta !== '') {
+        $slicesGen = WabaBillingGuardService::resolveUnbilledSlices($con, $id_sede, $fecha_desde, $fecha_hasta);
+        if (count($slicesGen) === 1) {
+            $res = emitir_orden_sede($con, $id_sede, $slicesGen[0]['desde'], $slicesGen[0]['hasta'], null);
+            echo json_encode($res);
+            exit;
+        } elseif (count($slicesGen) > 1) {
+            $emitidas = [];
+            $lastErr = null;
+            foreach ($slicesGen as $slG) {
+                $rSl = emitir_orden_sede($con, $id_sede, $slG['desde'], $slG['hasta'], null);
+                if (($rSl['status'] ?? '') === 'success') {
+                    $emitidas[] = $rSl;
+                } else {
+                    $lastErr = $rSl;
+                }
+            }
+            if (!empty($emitidas)) {
+                $first = $emitidas[0];
+                $first['ordenes_emitidas'] = $emitidas;
+                $first['total_tajadas'] = count($emitidas);
+                echo json_encode($first);
+                exit;
+            }
+            echo json_encode($lastErr ?: ['status' => 'error', 'message' => 'No se encontró consumo facturable en las tajadas pendientes.']);
+            exit;
+        }
+    }
+
     $res = emitir_orden_sede($con, $id_sede, $fecha_desde, $fecha_hasta, $orden_pendiente_id);
     echo json_encode($res);
     exit;
@@ -2209,12 +2304,27 @@ if ($action === 'generate_massive_orders') {
 
     foreach ($sedes as $id_sede) {
         $id = intval($id_sede);
-        $res = emitir_orden_sede($con, $id, $fecha_desde, $fecha_hasta, null);
-        if (($res['status'] ?? '') === 'success') {
+        $slicesMass = WabaBillingGuardService::resolveUnbilledSlices($con, $id, $fecha_desde, $fecha_hasta);
+        if (empty($slicesMass)) {
+            $errores++;
+            $mensajes_error[] = "Sede $id: El periodo solicitado ya se encuentra facturado.";
+            continue;
+        }
+        $emitioAlguna = false;
+        $ultimoMsjErr = 'Sin consumo facturable.';
+        foreach ($slicesMass as $slM) {
+            $res = emitir_orden_sede($con, $id, $slM['desde'], $slM['hasta'], null);
+            if (($res['status'] ?? '') === 'success') {
+                $emitioAlguna = true;
+            } else {
+                $ultimoMsjErr = (string)($res['message'] ?? 'Error');
+            }
+        }
+        if ($emitioAlguna) {
             $exitos++;
         } else {
             $errores++;
-            $mensajes_error[] = "Sede $id: " . (string)($res['message'] ?? 'Error');
+            $mensajes_error[] = "Sede $id: " . $ultimoMsjErr;
         }
     }
 
@@ -2355,7 +2465,7 @@ if ($action === 'get_orders') {
         $stmtData->execute();
         $res = $stmtData->get_result();
         while ($row = $res->fetch_assoc()) {
-            $norm = starfi_normalize_waba_order_row($row);
+            $norm = starfi_normalize_waba_order_row($row, $con);
             if (!$es_master) {
                 unset($norm['costo_meta'], $norm['costo_meta_usd'], $norm['margen_ganancia']);
             }
@@ -2376,11 +2486,24 @@ if ($action === 'get_orders') {
             ];
         }
     } elseif ($es_master) {
-        $stmtSm = $con->prepare("SELECT id, nombre_sede, estado_facturacion_waba, motivo_suspension_waba FROM sedes WHERE estado = 'ACTIVO' AND estado_facturacion_waba = 'SUSPENDIDA_POR_MORA'");
-        if ($stmtSm) {
-            if (@$stmtSm->execute()) {
-                $rSm = $stmtSm->get_result();
+        // Sincronizar previamente todas las sedes activas con órdenes abiertas o estado en mora para mostrar #bannerSedesMoraWaba desde la primera carga
+        $stmtSync = $con->prepare(
+            "SELECT DISTINCT s.id, s.nombre_sede
+             FROM sedes s
+             LEFT JOIN waba_ordenes_cobro o ON o.id_sede = s.id AND o.estado IN ('PENDIENTE', 'EN_REVISION')
+             WHERE s.estado = 'ACTIVO'
+               AND (o.id IS NOT NULL OR s.estado_facturacion_waba = 'SUSPENDIDA_POR_MORA')
+             ORDER BY s.id ASC"
+        );
+        if ($stmtSync) {
+            if (@$stmtSync->execute()) {
+                $rSm = $stmtSync->get_result();
+                $candSedesMora = [];
                 while ($rSm && ($rMora = $rSm->fetch_assoc())) {
+                    $candSedesMora[] = $rMora;
+                }
+                $stmtSync->close();
+                foreach ($candSedesMora as $rMora) {
                     $sidM = intval($rMora['id']);
                     $evM = WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $sidM);
                     if (!empty($evM['suspendida_por_mora'])) {
@@ -2392,8 +2515,9 @@ if ($action === 'get_orders') {
                         ];
                     }
                 }
+            } else {
+                $stmtSync->close();
             }
-            $stmtSm->close();
         }
     }
 
@@ -2431,7 +2555,7 @@ if ($action === 'get_order_details') {
         exit;
     }
 
-    $orden = starfi_normalize_waba_order_row($ordenRaw);
+    $orden = starfi_normalize_waba_order_row($ordenRaw, $con);
     if (!$es_master && intval($orden['id_sede']) !== $id_sede_agente) {
         http_response_code(403);
         echo json_encode(['status' => 'error', 'message' => 'Acceso denegado a esta orden']);
@@ -2605,7 +2729,7 @@ if ($action === 'resend_notification') {
         exit;
     }
 
-    $o = starfi_normalize_waba_order_row($oRaw);
+    $o = starfi_normalize_waba_order_row($oRaw, $con);
     $id_sede     = intval($o['id_sede']);
     $fecha_desde = (string)$o['fecha_desde'];
     $fecha_hasta = (string)$o['fecha_hasta'];
@@ -2681,7 +2805,7 @@ if ($action === 'delete_order') {
             'waba_ordenes',
             'ELIMINAR_ORDEN_COBRO',
             "Orden de cobro #$id_orden eliminada permanentemente",
-            starfi_normalize_waba_order_row($ordPrev),
+            starfi_normalize_waba_order_row($ordPrev, $con),
             ['eliminado' => true, 'id_orden' => $id_orden],
             $con,
             $id_usuario_actual,

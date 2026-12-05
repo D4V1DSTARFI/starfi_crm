@@ -121,16 +121,34 @@ if (!class_exists('StarfiQuickQuotePDF')) {
             $logoDrawn = false;
 
             if ($logoPath !== '' && is_file($logoPath)) {
-                $imgInfo = @getimagesize($logoPath);
-                if (is_array($imgInfo) && !empty($imgInfo[0]) && !empty($imgInfo[1])) {
-                    $maxW = 28.0;
-                    $maxH = 16.0;
-                    $ratio = min($maxW / $imgInfo[0], $maxH / $imgInfo[1]);
-                    $drawW = max(8.0, $imgInfo[0] * $ratio);
-                    $drawH = max(8.0, $imgInfo[1] * $ratio);
-                    @$this->Image($logoPath, $margin, $yTop, $drawW, $drawH);
-                    $xText = $margin + $drawW + 4.0;
-                    $logoDrawn = true;
+                $headerTmpLogos = [];
+                try {
+                    $resHeaderLogo = function_exists('starfi_resolve_pdf_embeddable_image')
+                        ? starfi_resolve_pdf_embeddable_image($logoPath, $headerTmpLogos)
+                        : ['path' => $logoPath, 'type' => ''];
+                    $safeLogoPath = (string)($resHeaderLogo['path'] ?? '');
+                    $safeLogoType = (string)($resHeaderLogo['type'] ?? ($this->sedeHeader['logo_type'] ?? ''));
+                    if ($safeLogoPath !== '' && is_file($safeLogoPath)) {
+                        $imgInfo = @getimagesize($safeLogoPath);
+                        if (is_array($imgInfo) && !empty($imgInfo[0]) && !empty($imgInfo[1])) {
+                            $fitQ = function_exists('starfi_fit_pdf_box')
+                                ? starfi_fit_pdf_box((float)$imgInfo[0], (float)$imgInfo[1], 28.0, 16.0)
+                                : ['w' => 28.0, 'h' => 16.0];
+                            $drawW = max(6.0, $fitQ['w']);
+                            $drawH = max(6.0, $fitQ['h']);
+                            $this->Image($safeLogoPath, $margin, $yTop, $drawW, $drawH, $safeLogoType);
+                            $xText = $margin + $drawW + 4.0;
+                            $logoDrawn = true;
+                        }
+                    }
+                } catch (\Throwable $eLogo) {
+                    $logoDrawn = false;
+                } finally {
+                    foreach ($headerTmpLogos as $tmpHl) {
+                        if ($tmpHl !== '' && is_file($tmpHl)) {
+                            @unlink($tmpHl);
+                        }
+                    }
                 }
             }
 
@@ -544,63 +562,9 @@ class QuickQuotePdfService
      */
     private static function prepareFpdfSafeLogo(string $logoAbs, array &$cleanupFiles): string
     {
-        if ($logoAbs === '' || !is_file($logoAbs) || !is_readable($logoAbs)) {
-            return '';
-        }
-        $finfo = new finfo(FILEINFO_MIME_TYPE);
-        $mime = strtolower(trim((string)@$finfo->file($logoAbs)));
-        if ($mime === 'image/jpeg' || $mime === 'image/jpg') {
-            return $logoAbs;
-        }
-        if ($mime === 'image/png') {
-            $hdr = (string)@file_get_contents($logoAbs, false, null, 0, 32);
-            $bitDepth = strlen($hdr) >= 29 ? ord($hdr[24]) : 8;
-            $interlace = strlen($hdr) >= 29 ? ord($hdr[28]) : 0;
-            if ($bitDepth <= 8 && $interlace === 0) {
-                return $logoAbs;
-            }
-            if (function_exists('imagecreatefrompng') && function_exists('imagepng')) {
-                $im = @imagecreatefrompng($logoAbs);
-                if ($im) {
-                    $w = max(1, imagesx($im));
-                    $h = max(1, imagesy($im));
-                    $canvas = imagecreatetruecolor($w, $h);
-                    $white = imagecolorallocate($canvas, 255, 255, 255);
-                    imagefilledrectangle($canvas, 0, 0, $w, $h, $white);
-                    imagecopy($canvas, $im, 0, 0, 0, 0, $w, $h);
-                    imageinterlace($canvas, false);
-                    $tmpPng = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_qlogo_' . bin2hex(random_bytes(5)) . '.png';
-                    if (@imagepng($canvas, $tmpPng)) {
-                        imagedestroy($im);
-                        imagedestroy($canvas);
-                        $cleanupFiles[] = $tmpPng;
-                        return $tmpPng;
-                    }
-                    imagedestroy($im);
-                    imagedestroy($canvas);
-                }
-            }
-            return '';
-        }
-        if ($mime === 'image/webp' && function_exists('imagecreatefromwebp') && function_exists('imagejpeg')) {
-            $im = @imagecreatefromwebp($logoAbs);
-            if ($im) {
-                $w = max(1, imagesx($im));
-                $h = max(1, imagesy($im));
-                $canvas = imagecreatetruecolor($w, $h);
-                $white = imagecolorallocate($canvas, 255, 255, 255);
-                imagefilledrectangle($canvas, 0, 0, $w, $h, $white);
-                imagecopy($canvas, $im, 0, 0, 0, 0, $w, $h);
-                $tmpJpg = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_qlogo_' . bin2hex(random_bytes(5)) . '.jpg';
-                if (@imagejpeg($canvas, $tmpJpg, 92)) {
-                    imagedestroy($im);
-                    imagedestroy($canvas);
-                    $cleanupFiles[] = $tmpJpg;
-                    return $tmpJpg;
-                }
-                imagedestroy($im);
-                imagedestroy($canvas);
-            }
+        if (function_exists('starfi_resolve_pdf_embeddable_image')) {
+            $res = starfi_resolve_pdf_embeddable_image($logoAbs, $cleanupFiles);
+            return (string)($res['path'] ?? '');
         }
         return '';
     }

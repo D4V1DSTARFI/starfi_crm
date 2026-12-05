@@ -453,5 +453,226 @@
         </div>
     </div>
 
+    <?php if (!empty($puede_ver_manual_campanas)): ?>
+    <!-- MODAL 6: MANUAL DE USUARIO DINÁMICO FILTRADO SEGÚN ROL (MASTER vs ADMINISTRADOR) -->
+    <div class="modal fade" id="modalManualCampanasRol" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-0 shadow-lg" style="border-radius: 16px;">
+                <div class="modal-header text-white py-3 px-4" style="background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%); border-bottom: 3px solid #E85B14; border-radius: 16px 16px 0 0;">
+                    <div class="d-flex align-items-center gap-3">
+                        <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 42px; height: 42px; background: rgba(232, 91, 20, 0.22); border: 1px solid #E85B14; color: #FDBA74;">
+                            <i class="fa-solid <?= !empty($es_master_manual) ? 'fa-crown' : 'fa-store' ?> fs-5"></i>
+                        </div>
+                        <div>
+                            <div class="d-flex align-items-center gap-2">
+                                <h6 class="modal-title fw-bold mb-0">Manual Paso a Paso — Difusión Masiva WABA</h6>
+                                <span class="badge" style="background-color: #E85B14; font-size: 0.68rem;">
+                                    Edición Rol: <?= !empty($es_master_manual) ? 'MASTER (Global Multi-Sede)' : 'ADMINISTRADOR (Sede)' ?>
+                                </span>
+                            </div>
+                            <small class="text-white-50">
+                                <?php if (!empty($es_master_manual)): ?>
+                                    Gobierno global de todas las líneas WABA, cuotas multi-sede, clonación maestra de plantillas y conciliación financiera.
+                                <?php else: ?>
+                                    Guía práctica personalizada para gestionar de forma segura las campañas, audiencias y ventas de tu sede asignada.
+                                <?php endif; ?>
+                            </small>
+                        </div>
+                    </div>
+                    <div class="d-flex align-items-center gap-2 ms-auto me-2">
+                        <a href="../../ver_documento.php?tipo=manual_campanas" target="_blank" rel="noopener" class="btn btn-outline-light btn-sm fw-semibold">
+                            <i class="fa-solid fa-up-right-from-square me-1"></i>Abrir PDF
+                        </a>
+                        <a href="../../ver_documento.php?tipo=manual_campanas&amp;download=1" class="btn btn-sm fw-bold text-white" style="background-color: #E85B14;">
+                            <i class="fa-solid fa-file-pdf me-1"></i>Descargar PDF (<?= !empty($es_master_manual) ? 'Master' : 'Administrador' ?>)
+                        </a>
+                        <?php if (!empty($es_master_manual)): ?>
+                        <a href="../../ver_documento.php?tipo=manual_campanas&amp;edicion=administrador&amp;download=1" class="btn btn-outline-warning btn-sm fw-semibold" title="Descargar la versión del manual para entregar a Administradores de Sede">
+                            <i class="fa-solid fa-download me-1"></i>PDF Sede
+                        </a>
+                        <?php endif; ?>
+                    </div>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+
+                <div class="modal-body p-4" style="background-color: #F8FAFC;">
+                    <!-- Navegación rápida por capítulos -->
+                    <ul class="nav nav-pills gap-2 mb-4 p-2 bg-white rounded-3 border shadow-sm" id="tabsManualCampanasRol" role="tablist" style="font-size: 0.8rem;">
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link active fw-bold py-1.5 px-3" data-bs-toggle="pill" data-bs-target="#manTab1" type="button" role="tab">
+                                1. <?= !empty($es_master_manual) ? 'Gobierno Multi-Sede' : 'Panel de Tu Sede' ?>
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-bold py-1.5 px-3" data-bs-toggle="pill" data-bs-target="#manTab2" type="button" role="tab">
+                                2. Paso 1: Mensaje &amp; Flyer
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-bold py-1.5 px-3" data-bs-toggle="pill" data-bs-target="#manTab3" type="button" role="tab">
+                                3. Paso 2: Audiencia &amp; CSV
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-bold py-1.5 px-3" data-bs-toggle="pill" data-bs-target="#manTab4" type="button" role="tab">
+                                4. Paso 3: Costos &amp; Drip
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-bold py-1.5 px-3" data-bs-toggle="pill" data-bs-target="#manTab5" type="button" role="tab">
+                                5. Aprobar &amp; Cola en Vivo
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-bold py-1.5 px-3" data-bs-toggle="pill" data-bs-target="#manTab6" type="button" role="tab">
+                                6. Plantillas con IA
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-bold py-1.5 px-3" data-bs-toggle="pill" data-bs-target="#manTab7" type="button" role="tab">
+                                7. Auditoría 360° &amp; Estados
+                            </button>
+                        </li>
+                    </ul>
+
+                    <div class="tab-content">
+                        <!-- CAPÍTULO 1 (DIFERENCIADO POR ROL) -->
+                        <div class="tab-pane fade show active" id="manTab1" role="tabpanel">
+                            <?php if (!empty($es_master_manual)): ?>
+                                <div class="bg-white p-3 rounded-3 border mb-3 text-center">
+                                    <img src="../../assets/img/manuales/camp_master_vista.png" alt="Gobierno Multi-Sede Master" class="img-fluid rounded border">
+                                </div>
+                                <div class="row g-2 small">
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>① Selector Maestro Multi-Sede (Exclusivo MASTER):</strong> Alterna en caliente entre todas las sedes y números oficiales WABA del grupo.</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>⑥ Seguro Inicial (<code>id_sede = 0</code>):</strong> El panel inicia bloqueado hasta elegir la sede emisora para impedir disparos accidentales desde otra línea.</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>② y ④ Calibración de Tier y Cadencia:</strong> Configura en <em>Límite y Ritmo Diario</em> el tope según el Tier Meta (<code>250</code>, <code>1,000</code>, <code>10,000/día</code>) y pausa anti-spam (<code>1.0s/msg</code>).</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>⑤ Supervisión Financiera:</strong> Audita entregas, aperturas, respuestas y facturación acumulada real por sucursal (con la comisión de <code>waba_tarifas_sede</code>).</div></div>
+                                </div>
+                            <?php else: ?>
+                                <div class="bg-white p-3 rounded-3 border mb-3 text-center">
+                                    <img src="../../assets/img/manuales/camp_admin_vista.png" alt="Panel Administrador Sede" class="img-fluid rounded border">
+                                </div>
+                                <div class="row g-2 small">
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>① Tu Sede Vinculada Automáticamente:</strong> Tu línea oficial de WhatsApp ya aparece cargada en <em>Modo Exclusivo de tu Sede</em> sin riesgo de mezclar datos con otras sucursales.</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>② Medidor Diario Anti-Bloqueo:</strong> Revisa cuántos mensajes llevas enviados hoy frente al límite diario seguro de tu línea y tu ritmo por segundo.</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>③ y ④ Controles Superiores:</strong> Crea nuevas plantillas oficiales con IA para tu sede o revisa el <em>Límite y Ritmo Diario</em>.</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>⑤–⑧ Trabajo en 3 Paneles:</strong> Arma la campaña a la izquierda, mírala en vivo en el teléfono central y apruébala/audítala a la derecha.</div></div>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+
+                        <!-- CAPÍTULO 2: PASO 1 -->
+                        <div class="tab-pane fade" id="manTab2" role="tabpanel">
+                            <div class="bg-white p-3 rounded-3 border mb-3 text-center">
+                                <img src="../../assets/img/manuales/camp_shared_paso1.png" alt="Paso 1 Mensaje y Simulador" class="img-fluid rounded border">
+                            </div>
+                            <div class="row g-2 small">
+                                <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>① y ② Nombre y Plantilla Meta:</strong> Escribe un nombre interno identificativo y selecciona una plantilla aprobada (<code>MARKETING</code> para promociones o <code>UTILITY</code> para avisos operativos).</div></div>
+                                <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>③ Variables Dinámicas (<code>{{1}}</code>, <code>{{2}}</code>):</strong> Usa <strong>Nombre Cliente (<code>@NOMBRE_CLIENTE</code>)</strong> para personalizar automáticamente cada envío, sin saltos de línea dentro de las variables.</div></div>
+                                <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>④ Flyer de Cabecera:</strong> Sube imagen <code>JPG</code>, <code>PNG</code> o <code>WEBP</code> (máx. 5 MB); si no adjuntas una, el sistema usa automáticamente el Logo Oficial de la Sede.</div></div>
+                                <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>⑤ Simulador WhatsApp:</strong> Comprueba en tiempo real cómo se verá la burbuja en el celular del destinatario antes de avanzar.</div></div>
+                            </div>
+                        </div>
+
+                        <!-- CAPÍTULO 3: PASO 2 (DIFERENCIADO POR ROL) -->
+                        <div class="tab-pane fade" id="manTab3" role="tabpanel">
+                            <?php if (!empty($es_master_manual)): ?>
+                                <div class="bg-white p-3 rounded-3 border mb-3 text-center">
+                                    <img src="../../assets/img/manuales/camp_master_audiencia.png" alt="Paso 2 Audiencia Master" class="img-fluid rounded border">
+                                </div>
+                                <div class="row g-2 small">
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>① y ② Difusión Nacional con Cuota por Sede (Exclusivo MASTER):</strong> Accede a <em>Cartera Completa (Global)</em> y usa <code>50/sede</code>, <code>100/sede</code> o <code>250/sede</code> para repartir impactos equitativamente entre todas las sucursales.</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>③ Escudo Anti-Fatiga 24h (Error 131049):</strong> Excluye automáticamente contactos impactados en las últimas 24h sin respuesta para cuidar la calidad de todas las líneas.</div></div>
+                                    <div class="col-md-12"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning"><strong>④ y ⑤ Lista Manual CSV / Excel:</strong> Pega listados externos con formato <code>Nombre, Telefono</code>; el sistema convierte automáticamente prefijos venezolanos (<code>0412/0414/0424/0416/0426</code> → <code>584...</code>) y descarta duplicados.</div></div>
+                                </div>
+                            <?php else: ?>
+                                <div class="bg-white p-3 rounded-3 border mb-3 text-center">
+                                    <img src="../../assets/img/manuales/camp_admin_audiencia.png" alt="Paso 2 Audiencia Sede" class="img-fluid rounded border">
+                                </div>
+                                <div class="row g-2 small">
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>① y ③ Clientes de Tu Sede:</strong> Selecciona en 1 clic <em>Toda mi Sede</em>, <em>Activos 30 días</em> o <em>Ajustar a Cuota Hoy</em>, y filtra tus contactos por etiquetas comerciales.</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>② Escudo Anti-Fatiga Meta 24h:</strong> Mantén siempre activa esta casilla para no reenviar promos en menos de 24h a quien no ha respondido (evita el Error Meta <code>131049</code>).</div></div>
+                                    <div class="col-md-12"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning"><strong>④ y ⑤ Pegar Lista desde Excel / Texto:</strong> Elige <em>Ingresar lista manual (CSV/Texto)</em> y pega <code>Nombre, Telefono</code> (ej. <code>Juan Perez, 04125551234</code>); el sistema formatea solo a <code>584...</code> y quita repetidos.</div></div>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+
+                        <!-- CAPÍTULO 4: PASO 3 (DIFERENCIADO POR ROL) -->
+                        <div class="tab-pane fade" id="manTab4" role="tabpanel">
+                            <?php if (!empty($es_master_manual)): ?>
+                                <div class="bg-white p-3 rounded-3 border mb-3 text-center">
+                                    <img src="../../assets/img/manuales/camp_master_plan.png" alt="Paso 3 Planificación Master" class="img-fluid rounded border">
+                                </div>
+                                <div class="row g-2 small">
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>① Ajuste Exacto <code>[ N ] /Sede</code> (Exclusivo MASTER):</strong> Digita cualquier cuota exacta por sucursal mientras observas el impacto inmediato en tandas y presupuesto total USD.</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>②–⑤ Dosificación, Tope USD y Piloto Automático:</strong> Fija cuota diaria, hora de despacho, techo máximo en USD y deja activo <code>cron_campanas_autopilot.php</code>.</div></div>
+                                    <div class="col-md-12"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning"><strong>⑥ Drip Remarketing + Disparo Manual:</strong> Automatiza re-impacto o asignación Round-Robin a quienes lean sin responder, o fuerza el barrido inmediato desde el historial con <strong>⚡ Evaluar Vencidos Ahora</strong>.</div></div>
+                                </div>
+                            <?php else: ?>
+                                <div class="bg-white p-3 rounded-3 border mb-3 text-center">
+                                    <img src="../../assets/img/manuales/camp_admin_plan.png" alt="Paso 3 Planificación Sede" class="img-fluid rounded border">
+                                </div>
+                                <div class="row g-2 small">
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>①–④ Tandas Diarias, Tope USD y Piloto Automático:</strong> Define cuántos mensajes saldrán por día, a qué hora, tu presupuesto máximo en dólares y activa el envío diario automático.</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>⑤ y ⑥ Drip Remarketing y Registro Seguro:</strong> Programa seguimiento automático para quienes lean (<code>✓✓ azul</code>) sin responder y pulsa <strong>Registrar Campaña</strong> (queda lista para aprobar).</div></div>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+
+                        <!-- CAPÍTULO 5: APROBACIÓN Y CONSOLA EN VIVO -->
+                        <div class="tab-pane fade" id="manTab5" role="tabpanel">
+                            <div class="bg-white p-3 rounded-3 border mb-3 text-center">
+                                <img src="../../assets/img/manuales/camp_shared_aprobacion.png" alt="Aprobación y Consola en Vivo" class="img-fluid rounded border">
+                            </div>
+                            <div class="row g-2 small">
+                                <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>① y ② Doble Llave de Seguridad:</strong> En la tabla de Historial pulsa <strong>✔ Aprobar</strong> (eligiendo entre <em>Enviar 1ª tanda AHORA en vivo</em> o <em>Esperar hora programada</em>) o <strong>✎ Editar</strong> para hacer ajustes previos.</div></div>
+                                <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>③ y ④ Consola en Vivo y Pausa:</strong> Monitorea cada mensaje despachado en tiempo real y usa <strong>Pausar Envío de Tanda</strong> si deseas detener la cola sin duplicar envíos.</div></div>
+                            </div>
+                        </div>
+
+                        <!-- CAPÍTULO 6: PLANTILLAS META -->
+                        <div class="tab-pane fade" id="manTab6" role="tabpanel">
+                            <div class="bg-white p-3 rounded-3 border mb-3 text-center">
+                                <img src="../../assets/img/manuales/camp_shared_plantillas.png" alt="Constructor Plantillas Meta" class="img-fluid rounded border">
+                            </div>
+                            <div class="row g-2 small">
+                                <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>①–③ Crear Plantilla con IA:</strong> Define nombre en <code>snake_case</code>, categoría, pulsa el botón morado <strong>Redactar con IA</strong>, completa siempre los <strong>Ejemplos obligatorios</strong> y añade botones de respuesta rápida.</div></div>
+                                <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100">
+                                    <?php if (!empty($es_master_manual)): ?>
+                                        <strong>④ y ⑤ Publicación Simultánea y Clonador Maestro (MASTER):</strong> Selecciona todas las sedes WABA al crear una plantilla o usa la pestaña <em>Clonar entre Sedes</em> para replicar plantillas aprobadas en 1 clic.
+                                    <?php else: ?>
+                                        <strong>④ Revisión Rápida en Meta:</strong> Envía la plantilla en tu sede; Meta suele aprobarla en <strong>1 a 5 minutos</strong>. Luego pulsa <em>Actualizar Métricas</em> para usarla en tus campañas.
+                                    <?php endif; ?>
+                                </div></div>
+                            </div>
+                        </div>
+
+                        <!-- CAPÍTULO 7: AUDITORÍA 360° Y ESTADOS (DIFERENCIADO POR ROL) -->
+                        <div class="tab-pane fade" id="manTab7" role="tabpanel">
+                            <?php if (!empty($es_master_manual)): ?>
+                                <div class="bg-white p-3 rounded-3 border mb-3 text-center">
+                                    <img src="../../assets/img/manuales/camp_master_auditoria.png" alt="Auditoría 360 Master" class="img-fluid rounded border">
+                                </div>
+                                <div class="row g-2 small">
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>①–③ Embudo Real, CSV y Chat:</strong> Los mensajes fallidos marcan costo <strong>$0.0000 USD</strong>. Puedes exportar auditorías completas en CSV o saltar directo al hilo en Bandeja Omnicanal.</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-danger h-100"><strong>④ Desbloqueo Financiero (Exclusivo MASTER):</strong> Ante <code>SUSPENDIDA_POR_MORA</code>, concilia el pago de la sucursal en <strong>Órdenes WABA</strong> (se reactiva sola). Ante <code>PAUSADA_FALLO_PAGO</code> (Error <code>131042</code>), actualiza el pago en Meta Business Suite.</div></div>
+                                </div>
+                            <?php else: ?>
+                                <div class="bg-white p-3 rounded-3 border mb-3 text-center">
+                                    <img src="../../assets/img/manuales/camp_admin_auditoria.png" alt="Auditoría 360 Sede" class="img-fluid rounded border">
+                                </div>
+                                <div class="row g-2 small">
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>①–③ Resultados, CSV e Ir al Chat:</strong> Revisa quién leyó y respondió, descarga tu reporte en Excel (<em>Exportar CSV</em>) y pulsa <strong>Ir al Chat</strong> para cerrar la venta en la Bandeja Omnicanal (los fallidos cuestan <strong>$0.00 USD</strong>).</div></div>
+                                    <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>④ Avisos de Saldo / Mora WABA:</strong> Si tu sede muestra alerta de <em>Mora WABA</em> o <em>Fallo Pago Meta</em>, notifica a <strong>Administración Master</strong>; apenas se concilie el pago tus campañas se reactivarán automáticamente.</div></div>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <?php endif; ?>
+
     <!-- CONTENEDOR DE TOASTS CORPORATIVOS -->
     <div class="toast-container position-fixed bottom-0 end-0 p-3" id="starfiToastContainer" style="z-index: 1090;"></div>
