@@ -1971,11 +1971,272 @@ if ($con) {
             strpos($manJsSrc, 'ultimaEdicionAuditada === edicion') !== false
         );
 
+        // =====================================================================
+        // BLOQUE OT DESGLOSADA 2/5: waba_ordenes_pagos, Bandeja de Pagos, Subsanación,
+        // Pago Consolidado Multi-Factura + VES-First BCV y Recibo de Pago PDF Verificable
+        // =====================================================================
+        echo "\n[OT 2/5] Verificando waba_ordenes_pagos FOR UPDATE, finfo <= 5 MB, Subsanación, Consolidado VES-First BCV y Recibo PDF...\n";
+
+        $tmpFakeMimeFile = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'qa_fake_img_' . bin2hex(random_bytes(4)) . '.png';
+        $tmpValidPngFile = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'qa_valid_comp_' . bin2hex(random_bytes(4)) . '.png';
+        $createdReceiptPaths = [];
+
+        try {
+            // [OT2-01] Tabla transaccional waba_ordenes_pagos + candado FOR UPDATE anti-duplicidad + finfo <= 5 MB
+            @file_put_contents($tmpFakeMimeFile, "<?php echo 'fake png payload'; ?>");
+            // PNG 1x1 válido en binario
+            @file_put_contents(
+                $tmpValidPngFile,
+                base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC')
+            );
+
+            $valFakeMime  = starfi_validate_waba_receipt_file($tmpFakeMimeFile, (int)@filesize($tmpFakeMimeFile));
+            $valOversized = starfi_validate_waba_receipt_file($tmpValidPngFile, (5 * 1024 * 1024) + 1024);
+            $valRealPng   = starfi_validate_waba_receipt_file($tmpValidPngFile, (int)@filesize($tmpValidPngFile));
+
+            // Fijar tasa BCV determinista para Sede 9955 en el bloque transaccional (ej. 938.4000 Bs/USD)
+            $hoyYmdOt2 = date('Y-m-d');
+            $con->query(
+                "INSERT INTO waba_tasas_bcv (fecha_valor, tasa_usd_ves, fuente, es_manual, registrado_por)
+                 VALUES ('$hoyYmdOt2', 938.4000, 'BCV_QA_OFICIAL', 1, 1)
+                 ON DUPLICATE KEY UPDATE tasa_usd_ves = 938.4000, fuente = 'BCV_QA_OFICIAL', es_manual = 1"
+            );
+            $bcvRateCheck = starfi_get_waba_bcv_rate($con);
+
+            $con->query("INSERT INTO sedes (id, id_empresa, nombre_sede, estado, gerente_nombre, gerente_email, estado_facturacion_waba) VALUES (9955, 1, 'QA Sede Consolidada OT2', 'ACTIVO', 'Gerente OT2', 'ot2@starfi.com', 'SUSPENDIDA_POR_MORA')");
+            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9955, 'NC-2026-9955A', '2026-11-01', '2026-11-15', '2026-11-16', '2020-01-15', 100, 12.0000, 1.3300, 13.3300, 'PENDIENTE')");
+            $idOrdOt2A = (int)$con->insert_id;
+            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9955, 'NC-2026-9955B', '2026-11-16', '2026-11-30', '2026-12-01', '2020-01-20', 200, 25.0000, 2.7700, 27.7700, 'PENDIENTE')");
+            $idOrdOt2B = (int)$con->insert_id;
+            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9955, 'NC-2026-9955C', '2026-12-01', '2026-12-05', '2026-12-06', '2026-12-25', 80, 18.0000, 2.0000, 20.0000, 'PENDIENTE')");
+            $idOrdOt2C = (int)$con->insert_id;
+
+            // Registrar Intento #1 Consolidado sobre $idOrdOt2A ($13.33) + $idOrdOt2B ($27.77)
+            $regConsol1 = starfi_register_waba_payment_tx(
+                $con,
+                [
+                    ['id_orden' => $idOrdOt2A, 'monto_aplicado_usd' => 13.33],
+                    ['id_orden' => $idOrdOt2B, 'monto_aplicado_usd' => 27.77],
+                ],
+                [
+                    'metodo_pago'     => 'Pago Móvil',
+                    'referencia_pago' => 'QA-OT2-PM-0001',
+                    'banco_emisor'    => 'Banesco',
+                    'titular_emisor'  => 'Inversiones OT2 C.A.',
+                    'telefono_emisor' => '0414-1234567',
+                    'fecha_pago'      => date('Y-m-d H:i:s'),
+                    'notas_pago'      => 'Pago consolidado inicial QA',
+                ],
+                [
+                    'name'     => 'comprobante_qa1.png',
+                    'tmp_name' => $tmpValidPngFile,
+                    'error'    => UPLOAD_ERR_OK,
+                    'size'     => (int)@filesize($tmpValidPngFile),
+                ],
+                1,
+                false,
+                9955
+            );
+            $idPagoIntento1 = intval($regConsol1['id_pago'] ?? 0);
+            if (!empty($regConsol1['comprobante_ruta'])) {
+                $createdReceiptPaths[] = $root . '/' . ltrim((string)$regConsol1['comprobante_ruta'], '/');
+            }
+
+            // Intentar reutilizar la misma referencia activa 'QA-OT2-PM-0001' en $idOrdOt2C -> DEBE ser bloqueado por FOR UPDATE
+            $regDupAttempt = starfi_register_waba_payment_tx(
+                $con,
+                [['id_orden' => $idOrdOt2C, 'monto_aplicado_usd' => 20.00]],
+                [
+                    'metodo_pago'     => 'Pago Móvil',
+                    'referencia_pago' => 'QA-OT2-PM-0001',
+                    'fecha_pago'      => date('Y-m-d H:i:s'),
+                ],
+                null,
+                1,
+                false,
+                9955
+            );
+
+            qa_check("[OT2-01] Tabla waba_ordenes_pagos + items operativos, bloqueo pesimista FOR UPDATE anti-duplicidad de referencia y validación binaria finfo <= 5 MB",
+                !empty(starfi_waba_table_columns($con, 'waba_ordenes_pagos')) &&
+                !empty(starfi_waba_table_columns($con, 'waba_ordenes_pagos_items')) &&
+                !empty(starfi_waba_table_columns($con, 'waba_tasas_bcv')) &&
+                $valFakeMime['ok'] === false &&
+                $valOversized['ok'] === false &&
+                $valRealPng['ok'] === true &&
+                ($regConsol1['status'] ?? '') === 'success' &&
+                $idPagoIntento1 > 0 &&
+                ($regDupAttempt['status'] ?? '') === 'error' &&
+                !empty($regDupAttempt['duplicate']) &&
+                strpos($wabaBackSrc, 'FROM waba_ordenes_pagos') !== false &&
+                strpos($wabaBackSrc, 'FOR UPDATE') !== false
+            );
+
+            // [OT2-02] Pestaña/Bandeja dedicada "Gestión de Pagos Generados" con filtros por sede, método, fecha y estado + cápsula MVC 4 archivos
+            $wabaJsSrcOt2 = (string)file_get_contents($root . '/modules/waba_ordenes/funciones_waba_ordenes.js');
+            $wabaCapsulePhpJs = glob($root . '/modules/waba_ordenes/*.{php,js}', GLOB_BRACE) ?: [];
+            qa_check("[OT2-02] Bandeja 'Gestión de Pagos Generados' presente en UI/JS/Backend con filtros por sede, método, fecha y estado (REPORTADO, EN_REVISION, VERIFICADO, OBSERVADO_RECHAZADO) y cápsula MVC de 4 archivos",
+                count($wabaCapsulePhpJs) === 4 &&
+                strpos($wabaViewSrc, 'Gestión de Pagos Generados') !== false &&
+                strpos($wabaViewSrc, 'id="tablaPagosGenerados"') !== false &&
+                strpos($wabaViewSrc, 'id="filter_pago_metodo"') !== false &&
+                strpos($wabaViewSrc, 'id="filter_pago_estado"') !== false &&
+                strpos($wabaViewSrc, 'OBSERVADO_RECHAZADO') !== false &&
+                strpos($wabaBackSrc, "if (\$action === 'get_payments')") !== false &&
+                strpos($wabaJsSrcOt2, 'function cargarPagosGenerados(') !== false
+            );
+
+            // [OT2-03] Observación/Rechazo con motivo obligatorio + Subsanación trazable sin sobrescribir historial previo
+            $obsSinMotivo = starfi_verify_waba_payment_tx($con, $idPagoIntento1, 'OBSERVADO_RECHAZADO', '', 1);
+            $obsConMotivo = starfi_verify_waba_payment_tx(
+                $con,
+                $idPagoIntento1,
+                'OBSERVADO_RECHAZADO',
+                'Captura recortada sin número de referencia bancario legible',
+                1
+            );
+
+            // Al observarse el pago, las órdenes vuelven a PENDIENTE para admitir subsanación
+            $ordAAfterObs = $con->query("SELECT estado FROM waba_ordenes_cobro WHERE id = $idOrdOt2A")->fetch_assoc();
+
+            // El cliente subsana enviando un nuevo soporte referenciando id_pago_origen = $idPagoIntento1
+            $regSubsanacion = starfi_register_waba_payment_tx(
+                $con,
+                [], // Debe heredar automáticamente las 2 órdenes del intento observado
+                [
+                    'id_pago_origen'  => $idPagoIntento1,
+                    'metodo_pago'     => 'Pago Móvil',
+                    'referencia_pago' => 'QA-OT2-PM-0001-CORR',
+                    'banco_emisor'    => 'Banesco',
+                    'titular_emisor'  => 'Inversiones OT2 C.A.',
+                    'fecha_pago'      => date('Y-m-d H:i:s'),
+                    'notas_pago'      => 'Se adjunta captura completa con número de referencia visible',
+                ],
+                [
+                    'name'     => 'comprobante_qa2_subsanado.png',
+                    'tmp_name' => $tmpValidPngFile,
+                    'error'    => UPLOAD_ERR_OK,
+                    'size'     => (int)@filesize($tmpValidPngFile),
+                ],
+                1,
+                false,
+                9955
+            );
+            $idPagoIntento2 = intval($regSubsanacion['id_pago'] ?? 0);
+            if (!empty($regSubsanacion['comprobante_ruta'])) {
+                $createdReceiptPaths[] = $root . '/' . ltrim((string)$regSubsanacion['comprobante_ruta'], '/');
+            }
+
+            $rowIntento1 = $con->query("SELECT * FROM waba_ordenes_pagos WHERE id = $idPagoIntento1")->fetch_assoc();
+            $rowIntento2 = $con->query("SELECT * FROM waba_ordenes_pagos WHERE id = $idPagoIntento2")->fetch_assoc();
+
+            qa_check("[OT2-03] Observación/Rechazo exige motivo obligatorio (MOTIVO_OBLIGATORIO) y la subsanación crea Intento #2 conservando intacto el Intento #1 (referencia, comprobante y motivo)",
+                ($obsSinMotivo['status'] ?? '') === 'error' &&
+                ($obsSinMotivo['code'] ?? '') === 'MOTIVO_OBLIGATORIO' &&
+                ($obsConMotivo['status'] ?? '') === 'success' &&
+                ($ordAAfterObs['estado'] ?? '') === 'PENDIENTE' &&
+                ($regSubsanacion['status'] ?? '') === 'success' &&
+                $idPagoIntento2 > $idPagoIntento1 &&
+                intval($rowIntento1['intento_nro'] ?? 0) === 1 &&
+                ($rowIntento1['estado'] ?? '') === 'OBSERVADO_RECHAZADO' &&
+                ($rowIntento1['referencia_pago'] ?? '') === 'QA-OT2-PM-0001' &&
+                strpos((string)($rowIntento1['motivo_observacion'] ?? ''), 'Captura recortada') !== false &&
+                intval($rowIntento1['subsanado_por_pago_id'] ?? 0) === $idPagoIntento2 &&
+                intval($rowIntento2['intento_nro'] ?? 0) === 2 &&
+                intval($rowIntento2['id_pago_origen'] ?? 0) === $idPagoIntento1 &&
+                ($rowIntento1['comprobante_ruta'] ?? '') !== ($rowIntento2['comprobante_ruta'] ?? '')
+            );
+
+            // [OT2-04] Pago Consolidado Multi-Factura (1 pago -> N órdenes) + Abono parcial + Cálculo VES-First con tasa oficial BCV
+            $expectedVesA   = round(13.33 * 938.4000, 2); // 12508.87
+            $expectedVesB   = round(27.77 * 938.4000, 2); // 26059.37
+            $expectedVesSum = round($expectedVesA + $expectedVesB, 2); // 38568.24
+
+            // Aprobar Intento #2 consolidado -> debe acreditar ambas órdenes vencidas ($idOrdOt2A y $idOrdOt2B) a PAGADO y reactivar Sede 9955 a AL_DIA
+            $verConsol2 = starfi_verify_waba_payment_tx($con, $idPagoIntento2, 'VERIFICADO', 'Fondos verificados en banco Banesco', 1);
+            $ordAFinal  = $con->query("SELECT estado, monto_abonado_usd FROM waba_ordenes_cobro WHERE id = $idOrdOt2A")->fetch_assoc();
+            $ordBFinal  = $con->query("SELECT estado, monto_abonado_usd FROM waba_ordenes_cobro WHERE id = $idOrdOt2B")->fetch_assoc();
+            $sede9955St = $con->query("SELECT estado_facturacion_waba FROM sedes WHERE id = 9955")->fetch_assoc();
+
+            // Probar también abono parcial ($8.50 sobre orden $idOrdOt2C de $20.00) -> al verificarse, monto_abonado_usd = 8.50 y estado permanece PENDIENTE con saldo $11.50
+            $regAbonoParcial = starfi_register_waba_payment_tx(
+                $con,
+                [['id_orden' => $idOrdOt2C, 'monto_aplicado_usd' => 8.50]],
+                [
+                    'metodo_pago'     => 'Zelle',
+                    'referencia_pago' => 'QA-OT2-ABONO-850',
+                    'fecha_pago'      => date('Y-m-d H:i:s'),
+                ],
+                null,
+                1,
+                true,
+                9955
+            );
+            $idPagoAbono = intval($regAbonoParcial['id_pago'] ?? 0);
+            $verAbono    = starfi_verify_waba_payment_tx($con, $idPagoAbono, 'VERIFICADO', 'Abono parcial conciliado', 1);
+            $ordCAbonada = starfi_normalize_waba_order_row(
+                $con->query("SELECT * FROM waba_ordenes_cobro WHERE id = $idOrdOt2C")->fetch_assoc(),
+                $con
+            );
+
+            qa_check("[OT2-04] Pago Consolidado Multi-Factura (1 pago -> 2 órdenes) aplica VES-First exacto con tasa BCV (Bs. 38.568,24), reactiva mora a AL_DIA y soporta abonos parciales ($8.50 / saldo $11.50)",
+                abs(floatval($bcvRateCheck['tasa_bcv'] ?? 0) - 938.4000) < 0.0001 &&
+                intval($rowIntento2['es_consolidado'] ?? 0) === 1 &&
+                intval($rowIntento2['cantidad_ordenes'] ?? 0) === 2 &&
+                abs(floatval($rowIntento2['monto_total_usd'] ?? 0) - 41.10) < 0.01 &&
+                abs(floatval($rowIntento2['monto_equivalente_ves'] ?? 0) - $expectedVesSum) < 0.01 &&
+                ($verConsol2['status'] ?? '') === 'success' &&
+                ($ordAFinal['estado'] ?? '') === 'PAGADO' &&
+                ($ordBFinal['estado'] ?? '') === 'PAGADO' &&
+                ($sede9955St['estado_facturacion_waba'] ?? '') === 'AL_DIA' &&
+                ($verAbono['status'] ?? '') === 'success' &&
+                ($ordCAbonada['estado'] ?? '') === 'PENDIENTE' &&
+                abs(floatval($ordCAbonada['monto_abonado_usd'] ?? 0) - 8.50) < 0.01 &&
+                abs(floatval($ordCAbonada['saldo_pendiente_usd'] ?? 0) - 11.50) < 0.01
+            );
+
+            // [OT2-05] Recibo de Pago PDF verificable multi-factura + autorización ver_documento.php + registrar_auditoria()
+            $pdfReciboPagoBin = starfi_build_waba_payment_receipt_pdf_from_db($con, $idPagoIntento2);
+            $ctxReciboPago    = starfi_fetch_waba_payment_receipt_context($con, $idPagoIntento2);
+            $audActionsOt2 = [];
+            $resAudOt2 = $con->query(
+                "SELECT DISTINCT accion FROM auditoria_sistema
+                 WHERE modulo = 'waba_ordenes'
+                   AND id_sede = 9955
+                   AND accion IN ('REGISTRAR_PAGO_CONSOLIDADO', 'OBSERVAR_RECHAZAR_PAGO', 'SUBSANAR_PAGO_OBSERVADO', 'VERIFICAR_PAGO_APROBAR')"
+            );
+            while ($resAudOt2 && ($ra = $resAudOt2->fetch_assoc())) {
+                $audActionsOt2[$ra['accion']] = true;
+            }
+
+            qa_check("[OT2-05] Recibo de Pago PDF verificable (?id_pago=) genera %PDF- válido con desglose de órdenes y cadena de intentos, ver_documento.php autoriza histórico y registrar_auditoria() traza las 4 transiciones",
+                substr($pdfReciboPagoBin, 0, 5) === '%PDF-' &&
+                strlen($pdfReciboPagoBin) > 1800 &&
+                is_array($ctxReciboPago) &&
+                count($ctxReciboPago['items'] ?? []) === 2 &&
+                count($ctxReciboPago['historial'] ?? []) === 2 &&
+                strpos($verDocSrc, 'FROM waba_ordenes_pagos WHERE comprobante_ruta = ?') !== false &&
+                count($audActionsOt2) === 4
+            );
+        } finally {
+            if (is_file($tmpFakeMimeFile)) {
+                @unlink($tmpFakeMimeFile);
+            }
+            if (is_file($tmpValidPngFile)) {
+                @unlink($tmpValidPngFile);
+            }
+            foreach ($createdReceiptPaths as $crp) {
+                if ($crp !== '' && is_file($crp)) {
+                    @unlink($crp);
+                }
+            }
+        }
+
         // ROLLBACK OBLIGATORIO (0 residuos en base de datos)
         $con->rollback();
         starfi_tx_set_active($con, false);
 
-        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952, 9953, 9954)")->fetch_assoc();
+        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952, 9953, 9954, 9955)")->fetch_assoc();
         qa_check("ROLLBACK transaccional verificado (0 filas de prueba persistidas en BD)", intval($chkClean['c']) === 0);
     } catch (Throwable $e) {
         @$con->rollback();

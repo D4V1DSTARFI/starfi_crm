@@ -144,7 +144,14 @@ if ($con) {
                                 <?= $es_master ? 'Control de facturación, conciliación de pagos y auditoría financiera por sede.' : 'Consulta de estados de cuenta, desglose de consumo y reporte de pagos.' ?>
                             </small>
                         </div>
-                        <div class="d-flex gap-2 flex-wrap">
+                        <div class="d-flex gap-2 flex-wrap align-items-center">
+                            <span class="badge bg-white text-dark border shadow-sm px-3 py-2 d-inline-flex align-items-center gap-2" id="badgeTasaBcvHeader" style="font-size: 0.8rem; border-radius: 10px; <?= $es_master ? 'cursor:pointer;' : '' ?>" <?= $es_master ? 'title="Clic para actualizar tasa referencial BCV"' : '' ?>>
+                                <i class="fas fa-scale-balanced text-success"></i>
+                                <span>BCV: <strong id="lblTasaBcvValor">Cargando...</strong></span>
+                            </span>
+                            <button type="button" class="btn btn-success fw-semibold shadow-sm" id="btnAbrirPagoConsolidadoHeader">
+                                <i class="fas fa-layer-group me-1"></i> Pago Consolidado / Multi-Factura
+                            </button>
                             <?php if ($es_master): ?>
                             <button type="button" class="btn btn-dark shadow-sm" data-bs-toggle="modal" data-bs-target="#modalConfigCicloMora">
                                 <i class="fas fa-sliders me-1"></i> Ciclos, Vencimiento y Mora
@@ -229,87 +236,249 @@ if ($con) {
                         <?php endif; ?>
                     </div>
 
-                    <!-- Barra de Filtros -->
-                    <div class="card shadow-sm mb-3 border-0">
-                        <div class="card-body py-3">
-                            <form id="formFiltrosOrdenesWaba" class="row g-2 align-items-end flex-wrap" autocomplete="off">
-                                <div class="col-12 col-sm-6 col-xl-3">
-                                    <label for="filter_sede" class="form-label mb-1 fw-semibold small text-secondary">Sede / Sucursal</label>
-                                    <select id="filter_sede" class="form-select" <?= !$es_master ? 'disabled' : '' ?>>
-                                        <?php if ($es_master): ?>
-                                            <option value="">Todas las Sedes</option>
-                                        <?php endif; ?>
-                                        <?php foreach ($sedes as $s): ?>
-                                            <option value="<?= intval($s['id']) ?>" <?= (!$es_master && intval($s['id']) === $id_sede_agente) ? 'selected' : '' ?>>
-                                                <?= htmlspecialchars((string)$s['nombre_sede'], ENT_QUOTES, 'UTF-8') ?>
-                                            </option>
-                                        <?php endforeach; ?>
-                                    </select>
-                                </div>
-                                <div class="col-12 col-sm-6 col-xl-2">
-                                    <label for="filter_estado" class="form-label mb-1 fw-semibold small text-secondary">Estado</label>
-                                    <select id="filter_estado" class="form-select">
-                                        <option value="">Todos los Estados</option>
-                                        <option value="PENDIENTE">PENDIENTE</option>
-                                        <option value="EN_REVISION">PAGADA (PEND. REVISIÓN)</option>
-                                        <option value="PAGADO">PAGADO (VERIFICADO)</option>
-                                        <option value="FUSIONADO">FUSIONADO</option>
-                                    </select>
-                                </div>
-                                <div class="col-12 col-sm-6 col-xl-2">
-                                    <label for="filter_fecha_desde" class="form-label mb-1 fw-semibold small text-secondary">Fecha Desde</label>
-                                    <input type="date" id="filter_fecha_desde" class="form-control" autocomplete="off">
-                                </div>
-                                <div class="col-12 col-sm-6 col-xl-2">
-                                    <label for="filter_fecha_hasta" class="form-label mb-1 fw-semibold small text-secondary">Fecha Hasta</label>
-                                    <input type="date" id="filter_fecha_hasta" class="form-control" autocomplete="off">
-                                </div>
-                                <div class="col-12 col-xl-3 d-flex flex-wrap gap-2">
-                                    <button type="submit" id="btnFiltrar" class="btn btn-primary fw-semibold waba-filter-action-btn"><i class="fas fa-search me-1"></i>Buscar</button>
-                                    <button type="button" id="btnLimpiar" class="btn btn-outline-secondary waba-filter-action-btn"><i class="fas fa-eraser me-1"></i>Limpiar</button>
-                                </div>
-                            </form>
-                        </div>
-                    </div>
+                    <!-- Pestañas Principales: Facturas vs Bandeja Dedicada Gestión de Pagos Generados (OT 2/5) -->
+                    <ul class="nav nav-tabs mb-3 border-bottom-0 gap-2" id="tabsWabaOrdenesPagos" role="tablist">
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link active fw-bold px-3 py-2 rounded-top shadow-sm border" id="tabBtnOrdenesWaba" data-bs-toggle="tab" data-bs-target="#tabPaneOrdenes" type="button" role="tab" aria-selected="true">
+                                <i class="fas fa-file-invoice-dollar text-primary me-1"></i> Órdenes de Cobro (Facturas)
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-bold px-3 py-2 rounded-top shadow-sm border" id="tabBtnPagosGenerados" data-bs-toggle="tab" data-bs-target="#tabPanePagosGenerados" type="button" role="tab" aria-selected="false">
+                                <i class="fas fa-money-check-dollar text-success me-1"></i> Gestión de Pagos Generados
+                                <span class="badge rounded-pill bg-danger ms-1 d-none" id="badgePagosAtencion">0</span>
+                            </button>
+                        </li>
+                    </ul>
 
-                    <!-- Tabla Principal de Órdenes -->
-                    <div class="card shadow-sm border-0">
-                        <div class="card-body">
-                            <div class="table-responsive">
-                                <table class="table table-hover table-striped align-middle mb-0" id="tablaOrdenes">
-                                    <thead class="table-dark">
-                                        <tr>
-                                            <th># Orden</th>
-                                            <th>Sede / Sucursal</th>
-                                            <th>Periodo</th>
-                                            <th>Vencimiento</th>
-                                            <th>Mensajes</th>
-                                            <?php if ($es_master): ?>
-                                                <th>Costo Base Meta</th>
-                                                <th>Margen CRM</th>
-                                                <th>Total a Cobrar</th>
-                                            <?php else: ?>
-                                                <th>Total a Pagar</th>
-                                            <?php endif; ?>
-                                            <th>Estado</th>
-                                            <th>Método / Ref.</th>
-                                            <?php if ($es_master): ?>
-                                                <th>Notificaciones</th>
-                                            <?php endif; ?>
-                                            <th class="text-end">Acciones</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                    </tbody>
-                                </table>
+                    <div class="tab-content" id="tabContentWabaOrdenesPagos">
+                        <!-- ========================================================================= -->
+                        <!-- PESTAÑA 1: ÓRDENES DE COBRO (CON SELECCIÓN PARA PAGO CONSOLIDADO 1:N)     -->
+                        <!-- ========================================================================= -->
+                        <div class="tab-pane fade show active" id="tabPaneOrdenes" role="tabpanel">
+                            <!-- Barra flotante contextual cuando se marcan facturas pendientes -->
+                            <div id="barraSeleccionMultiFactura" class="alert alert-primary border-primary shadow-sm d-none mb-3 py-2 px-3">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                    <div class="small">
+                                        <i class="fas fa-check-double me-1"></i>
+                                        <strong id="lblCantSelMulti">0</strong> factura(s) pendiente(s) seleccionada(s) ·
+                                        Total USD: <strong id="lblUsdSelMulti">$0.00 USD</strong> ·
+                                        Equiv. VES-First (BCV): <strong id="lblVesSelMulti" class="text-dark">Bs. 0,00</strong>
+                                    </div>
+                                    <div class="d-flex gap-2">
+                                        <button type="button" class="btn btn-sm btn-outline-secondary bg-white" id="btnLimpiarSeleccionMulti">Desmarcar</button>
+                                        <button type="button" class="btn btn-sm btn-success fw-bold" id="btnPagarSeleccionMulti">
+                                            <i class="fas fa-hand-holding-dollar me-1"></i> Pagar Facturas Seleccionadas
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
 
-                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3" id="paginationContainer" style="display:none !important;">
-                                <span class="text-muted small" id="lblTotalRegistros">Mostrando 0 registros</span>
-                                <nav>
-                                    <ul class="pagination pagination-sm mb-0" id="ulPagination">
-                                    </ul>
-                                </nav>
+                            <!-- Barra de Filtros de Órdenes -->
+                            <div class="card shadow-sm mb-3 border-0">
+                                <div class="card-body py-3">
+                                    <form id="formFiltrosOrdenesWaba" class="row g-2 align-items-end flex-wrap" autocomplete="off">
+                                        <div class="col-12 col-sm-6 col-xl-3">
+                                            <label for="filter_sede" class="form-label mb-1 fw-semibold small text-secondary">Sede / Sucursal</label>
+                                            <select id="filter_sede" class="form-select" <?= !$es_master ? 'disabled' : '' ?>>
+                                                <?php if ($es_master): ?>
+                                                    <option value="">Todas las Sedes</option>
+                                                <?php endif; ?>
+                                                <?php foreach ($sedes as $s): ?>
+                                                    <option value="<?= intval($s['id']) ?>" <?= (!$es_master && intval($s['id']) === $id_sede_agente) ? 'selected' : '' ?>>
+                                                        <?= htmlspecialchars((string)$s['nombre_sede'], ENT_QUOTES, 'UTF-8') ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </div>
+                                        <div class="col-12 col-sm-6 col-xl-2">
+                                            <label for="filter_estado" class="form-label mb-1 fw-semibold small text-secondary">Estado</label>
+                                            <select id="filter_estado" class="form-select">
+                                                <option value="">Todos los Estados</option>
+                                                <option value="PENDIENTE">PENDIENTE</option>
+                                                <option value="EN_REVISION">PAGADA (PEND. REVISIÓN)</option>
+                                                <option value="PAGADO">PAGADO (VERIFICADO)</option>
+                                                <option value="FUSIONADO">FUSIONADO</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-12 col-sm-6 col-xl-2">
+                                            <label for="filter_fecha_desde" class="form-label mb-1 fw-semibold small text-secondary">Fecha Desde</label>
+                                            <input type="date" id="filter_fecha_desde" class="form-control" autocomplete="off">
+                                        </div>
+                                        <div class="col-12 col-sm-6 col-xl-2">
+                                            <label for="filter_fecha_hasta" class="form-label mb-1 fw-semibold small text-secondary">Fecha Hasta</label>
+                                            <input type="date" id="filter_fecha_hasta" class="form-control" autocomplete="off">
+                                        </div>
+                                        <div class="col-12 col-xl-3 d-flex flex-wrap gap-2">
+                                            <button type="submit" id="btnFiltrar" class="btn btn-primary fw-semibold waba-filter-action-btn"><i class="fas fa-search me-1"></i>Buscar</button>
+                                            <button type="button" id="btnLimpiar" class="btn btn-outline-secondary waba-filter-action-btn"><i class="fas fa-eraser me-1"></i>Limpiar</button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
+
+                            <!-- Tabla Principal de Órdenes -->
+                            <div class="card shadow-sm border-0">
+                                <div class="card-body">
+                                    <div class="table-responsive">
+                                        <table class="table table-hover table-striped align-middle mb-0" id="tablaOrdenes">
+                                            <thead class="table-dark">
+                                                <tr>
+                                                    <th style="width: 34px;" class="text-center">
+                                                        <input type="checkbox" class="form-check-input" id="chkAllOrdenesPend" title="Seleccionar órdenes pendientes visibles de la misma sede">
+                                                    </th>
+                                                    <th># Orden</th>
+                                                    <th>Sede / Sucursal</th>
+                                                    <th>Periodo</th>
+                                                    <th>Vencimiento</th>
+                                                    <th>Mensajes</th>
+                                                    <?php if ($es_master): ?>
+                                                        <th>Costo Base Meta</th>
+                                                        <th>Margen CRM</th>
+                                                        <th>Total / Saldo</th>
+                                                    <?php else: ?>
+                                                        <th>Total / Saldo</th>
+                                                    <?php endif; ?>
+                                                    <th>Estado</th>
+                                                    <th>Método / Ref.</th>
+                                                    <?php if ($es_master): ?>
+                                                        <th>Notificaciones</th>
+                                                    <?php endif; ?>
+                                                    <th class="text-end">Acciones</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3" id="paginationContainer" style="display:none !important;">
+                                        <span class="text-muted small" id="lblTotalRegistros">Mostrando 0 registros</span>
+                                        <nav>
+                                            <ul class="pagination pagination-sm mb-0" id="ulPagination">
+                                            </ul>
+                                        </nav>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ========================================================================= -->
+                        <!-- PESTAÑA 2: BANDEJA DEDICADA "GESTIÓN DE PAGOS GENERADOS" (OT 2/5)         -->
+                        <!-- ========================================================================= -->
+                        <div class="tab-pane fade" id="tabPanePagosGenerados" role="tabpanel">
+                            <!-- Resumen Rápido de Pagos Generados -->
+                            <div class="row g-2 mb-3">
+                                <div class="col-6 col-lg-3">
+                                    <div class="p-2.5 px-3 bg-white rounded-3 border shadow-sm h-100">
+                                        <div class="text-muted small fw-semibold">Pagos Registrados</div>
+                                        <div class="fw-bold fs-5 text-dark" id="sumPagosTotal">0</div>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-lg-3">
+                                    <div class="p-2.5 px-3 bg-white rounded-3 border shadow-sm h-100" style="border-left: 3px solid #0284c7 !important;">
+                                        <div class="text-muted small fw-semibold">Reportados / En Revisión</div>
+                                        <div class="fw-bold fs-5 text-info" id="sumPagosRevision">0</div>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-lg-3">
+                                    <div class="p-2.5 px-3 bg-white rounded-3 border shadow-sm h-100" style="border-left: 3px solid #dc2626 !important;">
+                                        <div class="text-muted small fw-semibold">Observados / Por Subsanar</div>
+                                        <div class="fw-bold fs-5 text-danger" id="sumPagosObservados">0</div>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-lg-3">
+                                    <div class="p-2.5 px-3 bg-white rounded-3 border shadow-sm h-100" style="border-left: 3px solid #16a34a !important;">
+                                        <div class="text-muted small fw-semibold">Verificados (USD / VES-First)</div>
+                                        <div class="fw-bold fs-6 text-success" id="sumPagosVerificados">$0.00 <small class="text-muted fw-normal" id="sumPagosVerificadosVes">(Bs. 0,00)</small></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Filtros de la Bandeja de Pagos Generados -->
+                            <div class="card shadow-sm mb-3 border-0">
+                                <div class="card-body py-3">
+                                    <form id="formFiltrosPagosWaba" class="row g-2 align-items-end flex-wrap" autocomplete="off">
+                                        <div class="col-12 col-sm-6 col-xl-2">
+                                            <label for="filter_pago_sede" class="form-label mb-1 fw-semibold small text-secondary">Sede / Sucursal</label>
+                                            <select id="filter_pago_sede" class="form-select" <?= !$es_master ? 'disabled' : '' ?>>
+                                                <?php if ($es_master): ?>
+                                                    <option value="">Todas las Sedes</option>
+                                                <?php endif; ?>
+                                                <?php foreach ($sedes as $s): ?>
+                                                    <option value="<?= intval($s['id']) ?>" <?= (!$es_master && intval($s['id']) === $id_sede_agente) ? 'selected' : '' ?>>
+                                                        <?= htmlspecialchars((string)$s['nombre_sede'], ENT_QUOTES, 'UTF-8') ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </div>
+                                        <div class="col-12 col-sm-6 col-xl-2">
+                                            <label for="filter_pago_metodo" class="form-label mb-1 fw-semibold small text-secondary">Método de Pago</label>
+                                            <select id="filter_pago_metodo" class="form-select">
+                                                <option value="">Todos los Métodos</option>
+                                                <option value="Binance">Binance</option>
+                                                <option value="Zelle">Zelle</option>
+                                                <option value="Pago Móvil">Pago Móvil</option>
+                                                <option value="Transferencia">Transferencia</option>
+                                                <option value="Efectivo">Efectivo</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-12 col-sm-6 col-xl-2">
+                                            <label for="filter_pago_estado" class="form-label mb-1 fw-semibold small text-secondary">Estado del Pago</label>
+                                            <select id="filter_pago_estado" class="form-select">
+                                                <option value="">Todos los Estados</option>
+                                                <option value="REPORTADO">REPORTADO</option>
+                                                <option value="EN_REVISION">EN REVISIÓN</option>
+                                                <option value="VERIFICADO">VERIFICADO</option>
+                                                <option value="OBSERVADO_RECHAZADO">OBSERVADO / RECHAZADO</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-6 col-sm-4 col-xl-2">
+                                            <label for="filter_pago_desde" class="form-label mb-1 fw-semibold small text-secondary">Fecha Desde</label>
+                                            <input type="date" id="filter_pago_desde" class="form-control" autocomplete="off">
+                                        </div>
+                                        <div class="col-6 col-sm-4 col-xl-2">
+                                            <label for="filter_pago_hasta" class="form-label mb-1 fw-semibold small text-secondary">Fecha Hasta</label>
+                                            <input type="date" id="filter_pago_hasta" class="form-control" autocomplete="off">
+                                        </div>
+                                        <div class="col-12 col-sm-4 col-xl-2 d-flex flex-wrap gap-2">
+                                            <button type="submit" id="btnFiltrarPagos" class="btn btn-primary fw-semibold waba-filter-action-btn"><i class="fas fa-filter me-1"></i>Filtrar</button>
+                                            <button type="button" id="btnLimpiarPagos" class="btn btn-outline-secondary waba-filter-action-btn"><i class="fas fa-eraser me-1"></i>Limpiar</button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
+
+                            <!-- Tabla de Gestión de Pagos Generados -->
+                            <div class="card shadow-sm border-0">
+                                <div class="card-body">
+                                    <div class="table-responsive">
+                                        <table class="table table-hover table-striped align-middle mb-0" id="tablaPagosGenerados">
+                                            <thead class="table-dark">
+                                                <tr>
+                                                    <th># Pago / Intento</th>
+                                                    <th>Sede / Sucursal</th>
+                                                    <th>Facturas Cubiertas</th>
+                                                    <th>Fecha Pago</th>
+                                                    <th>Método / Referencia</th>
+                                                    <th>Monto USD / Equiv. BCV</th>
+                                                    <th>Estado / Trazabilidad</th>
+                                                    <th class="text-end">Acciones</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3" id="paginationPagosContainer" style="display:none !important;">
+                                        <span class="text-muted small" id="lblTotalPagosRegistros">Mostrando 0 pagos</span>
+                                        <nav>
+                                            <ul class="pagination pagination-sm mb-0" id="ulPaginationPagos">
+                                            </ul>
+                                        </nav>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -326,6 +495,6 @@ if ($con) {
     <script src="../../assets/js/jquery-3.7.1.min.js"></script>
     <script src="../../assets/js/bootstrap.bundle.min.js"></script>
     <script src="../../assets/js/sweetalert2.all.min.js"></script>
-    <script src="funciones_waba_ordenes.js"></script>
+    <script src="funciones_waba_ordenes.js?v=<?= @filemtime(__DIR__ . '/funciones_waba_ordenes.js') ?: 1 ?>"></script>
 </body>
 </html>

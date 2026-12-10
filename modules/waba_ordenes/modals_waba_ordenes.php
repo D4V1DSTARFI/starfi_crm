@@ -75,14 +75,28 @@
                     <input type="hidden" name="action" value="register_payment">
                     <input type="hidden" name="id_orden" id="pago_id_orden">
 
-                    <div class="alert alert-light border d-flex justify-content-between align-items-center py-2 mb-3">
+                    <div class="alert alert-light border d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 mb-2">
                         <div>
                             <small class="text-muted d-block">Sede:</small>
                             <strong id="lblPagoSedeNombre">-</strong>
                         </div>
                         <div class="text-end">
-                            <small class="text-muted d-block">Monto de la Orden:</small>
+                            <small class="text-muted d-block">Saldo Pendiente:</small>
                             <strong class="text-primary fs-5" id="lblPagoMontoTotal">$0.00 USD</strong>
+                            <small class="text-success d-block fw-semibold" id="lblPagoEquivVesSingle" style="font-size:0.74rem;">Equiv. VES-First (BCV): Bs. 0,00</small>
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-3">
+                        <div class="col-12">
+                            <label class="form-label fw-semibold small mb-1" for="pago_monto_abono_usd">
+                                Monto a Pagar / Abonar (USD) <small class="text-muted fw-normal">(Deje igual al saldo para pago total o indique un abono parcial)</small>
+                            </label>
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text fw-bold">$</span>
+                                <input type="number" step="0.01" min="0.01" name="monto_abono_usd" id="pago_monto_abono_usd" class="form-control fw-bold" autocomplete="off" placeholder="0.00">
+                                <span class="input-group-text bg-light text-dark small" id="lblPagoAbonoVesPreview">Bs. 0,00</span>
+                            </div>
                         </div>
                     </div>
 
@@ -372,4 +386,345 @@
         </div>
     </div>
 </div>
+
+<!-- Modal Actualización de Tasa Oficial Referencial BCV (MASTER) -->
+<div class="modal fade" id="modalTasaBcvWaba" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form id="formTasaBcvWaba" autocomplete="off">
+                <div class="modal-header bg-dark text-white">
+                    <h5 class="modal-title fw-bold">
+                        <i class="fas fa-scale-balanced text-warning me-2"></i>Tasa Oficial Referencial BCV (VES-First)
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-info py-2 small">
+                        <i class="fas fa-circle-info me-1"></i> El motor financiero aplica el protocolo <strong>VES-First</strong> (redondeo en Bolívares por factura individual). Si el sincronizador central está disponible se toma automáticamente; aquí puede fijar la tasa oficial BCV del día.
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold" for="inpTasaBcvUsd">Tasa Oficial BCV (Bs. / USD) <span class="text-danger">*</span></label>
+                        <input type="number" step="0.0001" min="0.0001" id="inpTasaBcvUsd" class="form-control fw-bold" required autocomplete="off" placeholder="Ej: 938.4000">
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold" for="inpTasaBcvEur">Tasa Oficial BCV (Bs. / EUR) <span class="text-muted">(Opcional)</span></label>
+                        <input type="number" step="0.0001" min="0.0001" id="inpTasaBcvEur" class="form-control" autocomplete="off" placeholder="Ej: 1021.4500">
+                    </div>
+                    <small class="text-muted d-block" id="lblFuenteTasaActual"></small>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-success fw-bold" id="btnGuardarTasaBcv">
+                        <i class="fas fa-save me-1"></i> Guardar Tasa BCV
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 <?php endif; ?>
+
+<!-- ================================================================================= -->
+<!-- MODAL PAGO CONSOLIDADO MULTI-FACTURA (1 -> N) Y SUBSANACIÓN TRAZABLE (OT 2/5)     -->
+<!-- ================================================================================= -->
+<div class="modal fade" id="modalPagoConsolidado" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <form id="formPagoConsolidado" enctype="multipart/form-data" autocomplete="off">
+                <div class="modal-header bg-dark text-white d-flex flex-wrap align-items-center justify-content-between" style="gap: 10px; border-bottom: 3px solid #16a34a;">
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0" id="lblTituloModalConsolidado">
+                            <i class="fas fa-layer-group text-success me-2"></i>Pago Consolidado Multi-Factura / Abono (VES-First BCV)
+                        </h5>
+                        <small class="text-white-50" id="lblSubtituloModalConsolidado">
+                            Asocie una sola transferencia o comprobante a múltiples órdenes pendientes con cálculo exacto a tasa oficial BCV.
+                        </small>
+                    </div>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" name="action" id="cons_action_input" value="register_consolidated_payment">
+                    <input type="hidden" name="id_pago_origen" id="cons_id_pago_origen" value="0">
+                    <input type="hidden" name="ordenes_json" id="cons_ordenes_json" value="[]">
+
+                    <div id="alertaSubsanacionOrigen" class="alert alert-warning border-warning d-none mb-3">
+                        <div class="fw-bold text-dark mb-1">
+                            <i class="fas fa-rotate me-1"></i>Subsanación de Pago Observado / Rechazado (<span id="lblSubsanarCodigoOrigen">-</span> · Intento Previo #<span id="lblSubsanarIntentoPrev">1</span>)
+                        </div>
+                        <div class="small text-dark mb-1">
+                            <strong>Motivo registrado por MASTER:</strong> <span id="lblSubsanarMotivoOrigen" class="text-danger fw-semibold">-</span>
+                        </div>
+                        <div class="small text-muted">
+                            Su intento anterior y su soporte previo permanecerán conservados intactos en el historial de auditoría; este envío registrará un nuevo intento verificable.
+                        </div>
+                    </div>
+
+                    <div class="row g-3">
+                        <div class="col-12 col-lg-7">
+                            <div class="p-3 bg-light rounded-3 border h-100">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                                    <h6 class="fw-bold text-dark mb-0"><i class="fas fa-file-invoice-dollar text-primary me-1"></i>1. Facturas Pendientes a Cubrir</h6>
+                                    <span class="badge bg-white text-dark border px-2.5 py-1.5">
+                                        Tasa Oficial BCV: <strong class="text-success" id="lblConsTasaBcv">Bs. 1,0000</strong>
+                                    </span>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label class="form-label small fw-bold" for="cons_sel_sede">Sucursal / Sede:</label>
+                                    <select id="cons_sel_sede" class="form-select form-select-sm" <?= empty($es_master) ? 'disabled' : '' ?>>
+                                        <?php if (!empty($es_master)): ?>
+                                            <option value="">-- Seleccione la sede a conciliar --</option>
+                                        <?php endif; ?>
+                                        <?php foreach ($sedes as $s): ?>
+                                            <option value="<?= intval($s['id']) ?>" <?= (empty($es_master) && intval($s['id']) === intval($id_sede_agente ?? 0)) ? 'selected' : '' ?>>
+                                                <?= htmlspecialchars((string)$s['nombre_sede'], ENT_QUOTES, 'UTF-8') ?>
+                                            </option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+
+                                <div class="table-responsive border rounded bg-white" style="max-height: 290px; overflow-y: auto;">
+                                    <table class="table table-sm table-hover align-middle mb-0" id="tablaOrdenesPendConsolidado">
+                                        <thead class="table-light sticky-top">
+                                            <tr>
+                                                <th class="text-center" style="width: 34px;">
+                                                    <input type="checkbox" class="form-check-input" id="chkConsSelectAll">
+                                                </th>
+                                                <th>Factura / Periodo</th>
+                                                <th class="text-end">Saldo USD</th>
+                                                <th class="text-end" style="width: 125px;">Aplicar USD</th>
+                                                <th class="text-end">VES-First (Bs.)</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr>
+                                                <td colspan="5" class="text-center text-muted py-4 small">Seleccione una sede para listar sus facturas pendientes.</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+
+                                <div class="row g-2 mt-3 p-2.5 bg-white rounded border">
+                                    <div class="col-4 text-center border-end">
+                                        <div class="text-muted" style="font-size: 0.72rem;">Facturas Marcadas</div>
+                                        <div class="fw-bold fs-6 text-dark" id="lblConsCantFacturas">0</div>
+                                    </div>
+                                    <div class="col-4 text-center border-end">
+                                        <div class="text-muted" style="font-size: 0.72rem;">Total Aplicado (USD)</div>
+                                        <div class="fw-bold fs-6 text-primary" id="lblConsTotalUsd">$0.00 USD</div>
+                                    </div>
+                                    <div class="col-4 text-center">
+                                        <div class="text-muted" style="font-size: 0.72rem;">Total VES-First (BCV)</div>
+                                        <div class="fw-bold fs-6 text-success" id="lblConsTotalVes">Bs. 0,00</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-12 col-lg-5">
+                            <div class="p-3 bg-white rounded-3 border h-100">
+                                <h6 class="fw-bold text-dark border-bottom pb-2 mb-3"><i class="fas fa-receipt text-success me-1"></i>2. Soporte de la Transacción</h6>
+
+                                <div class="row g-2">
+                                    <div class="col-12">
+                                        <label class="form-label small fw-semibold" for="cons_metodo">Método de Pago <span class="text-danger">*</span></label>
+                                        <select name="metodo_pago" id="cons_metodo" class="form-select form-select-sm" required>
+                                            <option value="">Seleccione método...</option>
+                                            <option value="Binance">Binance (USDT / Binance Pay)</option>
+                                            <option value="Zelle">Zelle (USD)</option>
+                                            <option value="Pago Móvil">Pago Móvil (Bs.)</option>
+                                            <option value="Transferencia">Transferencia Bancaria</option>
+                                            <option value="Efectivo">Efectivo (Divisas / Taquilla)</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="col-12 col-sm-6" id="consWrapReferencia">
+                                        <label class="form-label small fw-semibold" id="lblConsReferencia" for="cons_referencia">Referencia / TxID <span class="text-danger">*</span></label>
+                                        <input type="text" name="referencia_pago" id="cons_referencia" class="form-control form-control-sm" placeholder="Ej: 984512369" autocomplete="off">
+                                    </div>
+
+                                    <div class="col-12 col-sm-6">
+                                        <label class="form-label small fw-semibold" for="cons_fecha">Fecha del Pago <span class="text-danger">*</span></label>
+                                        <input type="date" name="fecha_pago" id="cons_fecha" class="form-control form-control-sm" autocomplete="off" value="<?= htmlspecialchars(date('Y-m-d'), ENT_QUOTES, 'UTF-8') ?>" required>
+                                    </div>
+
+                                    <div class="col-12 col-sm-6" id="consWrapBanco" style="display:none;">
+                                        <label class="form-label small fw-semibold" for="cons_banco">Banco Emisor</label>
+                                        <select name="banco_emisor" id="cons_banco" class="form-select form-select-sm">
+                                            <option value="">Seleccione banco...</option>
+                                            <option value="Banesco (0134)">Banesco (0134)</option>
+                                            <option value="Banco de Venezuela (0102)">Banco de Venezuela (0102)</option>
+                                            <option value="Mercantil (0105)">Mercantil (0105)</option>
+                                            <option value="BBVA Provincial (0108)">BBVA Provincial (0108)</option>
+                                            <option value="BNC (0191)">BNC (0191)</option>
+                                            <option value="Bancamiga (0172)">Bancamiga (0172)</option>
+                                            <option value="Banplus (0174)">Banplus (0174)</option>
+                                            <option value="Bancaribe (0114)">Bancaribe (0114)</option>
+                                            <option value="Otro Banco">Otro Banco</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="col-12 col-sm-6" id="consWrapTitular" style="display:none;">
+                                        <label class="form-label small fw-semibold" id="lblConsTitular" for="cons_titular">Titular / Cuenta Emisora</label>
+                                        <input type="text" name="titular_emisor" id="cons_titular" class="form-control form-control-sm" placeholder="Nombre o correo emisor" autocomplete="off">
+                                    </div>
+
+                                    <div class="col-12 col-sm-6" id="consWrapTelefono" style="display:none;">
+                                        <label class="form-label small fw-semibold" for="cons_telefono">Teléfono / Cédula-RIF</label>
+                                        <input type="text" name="telefono_emisor" id="cons_telefono" class="form-control form-control-sm" placeholder="0414-1234567 / J-..." autocomplete="off">
+                                    </div>
+
+                                    <div class="col-12 col-sm-6" id="consWrapMontoBs" style="display:none;">
+                                        <label class="form-label small fw-semibold" for="cons_monto_bs">Monto Transferido en Bs.</label>
+                                        <input type="text" name="monto_bs" id="cons_monto_bs" class="form-control form-control-sm" placeholder="Ej: 1.876,80" autocomplete="off">
+                                    </div>
+
+                                    <?php if (!empty($es_master)): ?>
+                                    <div class="col-12">
+                                        <label class="form-label small fw-semibold" for="cons_estado_destino">Estado Inicial del Pago (MASTER)</label>
+                                        <select name="estado_destino" id="cons_estado_destino" class="form-select form-select-sm">
+                                            <option value="EN_REVISION" selected>EN REVISIÓN (Verificar luego)</option>
+                                            <option value="VERIFICADO">VERIFICADO DIRECTO (Acreditar facturas ya)</option>
+                                        </select>
+                                    </div>
+                                    <?php endif; ?>
+
+                                    <div class="col-12">
+                                        <label class="form-label small fw-semibold" for="cons_comprobante">Comprobante Digital (JPG, PNG, WEBP o PDF · Máx. 5 MB)</label>
+                                        <input type="file" name="comprobante" id="cons_comprobante" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp,.pdf">
+                                    </div>
+
+                                    <div class="col-12">
+                                        <label class="form-label small fw-semibold" for="cons_notas">Observaciones / Concepto</label>
+                                        <textarea name="notas_pago" id="cons_notas" class="form-control form-control-sm" rows="2" placeholder="Detalle del pago o aclaratoria de subsanación..." autocomplete="off"></textarea>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-success fw-bold" id="btnSubmitPagoConsolidado">
+                        <i class="fas fa-paper-plane me-1"></i> Registrar Pago Transaccional
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- ================================================================================= -->
+<!-- MODAL AUDITORÍA, TIMELINE DE SUBSANACIÓN Y VERIFICACIÓN DE PAGO (OT 2/5)          -->
+<!-- ================================================================================= -->
+<div class="modal fade" id="modalAuditarPagoTx" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header bg-dark text-white d-flex flex-wrap align-items-center justify-content-between" style="gap: 10px;">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0">
+                        <i class="fas fa-shield-halved text-warning me-2"></i>Expediente Auditable de Pago <span id="txVerCodigoPago">-</span>
+                    </h5>
+                    <small class="text-white-50">Sede: <strong class="text-white" id="txVerSede">-</strong> · Intento #<span id="txVerIntento">1</span></small>
+                </div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-3">
+                    <div class="col-12 col-lg-6">
+                        <div class="p-3 bg-light rounded-3 border mb-3">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-2">
+                                <span class="fw-bold text-primary small">RESUMEN FINANCIERO (VES-FIRST BCV)</span>
+                                <span id="txVerEstadoBadge"></span>
+                            </div>
+                            <div class="row g-2 small">
+                                <div class="col-6"><strong>Método:</strong> <span id="txVerMetodo">-</span></div>
+                                <div class="col-6"><strong>Referencia:</strong> <code id="txVerReferencia">-</code></div>
+                                <div class="col-6"><strong>Fecha Pago:</strong> <span id="txVerFecha">-</span></div>
+                                <div class="col-6"><strong>Tasa Oficial BCV:</strong> <span id="txVerTasaBcv">-</span></div>
+                                <div class="col-6"><strong>Total Aplicado USD:</strong> <span class="fw-bold text-primary" id="txVerMontoUsd">$0.00</span></div>
+                                <div class="col-6"><strong>Equivalente BCV:</strong> <span class="fw-bold text-success" id="txVerMontoVes">Bs. 0,00</span></div>
+                            </div>
+                            <div class="mt-2 small">
+                                <strong>Notas del Reporte:</strong>
+                                <div class="p-2 bg-white border rounded mt-1" id="txVerNotas" style="white-space: pre-wrap;">-</div>
+                            </div>
+                            <div id="txBoxMotivoObservacion" class="alert alert-danger py-2 px-3 mt-2 mb-0 small d-none">
+                                <strong><i class="fas fa-triangle-exclamation me-1"></i>Motivo de Observación / Rechazo MASTER:</strong>
+                                <div id="txVerMotivoTexto" class="mt-1"></div>
+                            </div>
+                        </div>
+
+                        <div class="border rounded-3 bg-white p-2.5 mb-3">
+                            <h6 class="fw-bold small text-secondary px-2 pt-1 mb-2"><i class="fas fa-list-check me-1"></i>Facturas Cubiertas por esta Transacción</h6>
+                            <div class="table-responsive">
+                                <table class="table table-sm table-bordered align-middle mb-0 small" id="tablaTxFacturasCubiertas">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th># Orden</th>
+                                            <th>Periodo</th>
+                                            <th class="text-end">Aplicado USD</th>
+                                            <th class="text-end">VES-First (Bs.)</th>
+                                            <th class="text-center">Estado Orden</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div id="txPanelSubsanarCliente" class="alert alert-warning border-warning d-none mb-3">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <div class="small">
+                                    <strong>¿Desea corregir y re-enviar el soporte?</strong><br>
+                                    Se conservará este intento en el historial y se creará un nuevo intento verificable.
+                                </div>
+                                <button type="button" class="btn btn-sm btn-warning fw-bold text-dark" id="btnAbrirSubsanacionDesdeDetalle">
+                                    <i class="fas fa-upload me-1"></i> Subsanar Comprobante
+                                </button>
+                            </div>
+                        </div>
+
+                        <?php if (!empty($es_master)): ?>
+                        <form id="formAuditarPagoMasterTx" class="p-3 bg-white rounded-3 border" autocomplete="off">
+                            <input type="hidden" id="txMasterIdPago" value="0">
+                            <label class="form-label small fw-bold text-dark" for="txtTxMotivoObservacion">
+                                Dictamen / Motivo de Observación MASTER <span class="text-danger">(Obligatorio para Observar/Rechazar)</span>:
+                            </label>
+                            <textarea id="txtTxMotivoObservacion" class="form-control form-control-sm mb-2" rows="2" placeholder="Ej: Fondos verificados en banco / O motivo detallado si el comprobante es ilegible o monto incompleto..." autocomplete="off"></textarea>
+                            <div class="d-flex flex-wrap gap-2">
+                                <button type="button" class="btn btn-success btn-sm fw-bold flex-fill" id="btnTxVerificarMaster">
+                                    <i class="fas fa-check-double me-1"></i> Verificar y Aprobar (VERIFICADO)
+                                </button>
+                                <button type="button" class="btn btn-info btn-sm fw-semibold text-dark" id="btnTxEnRevisionMaster">
+                                    <i class="fas fa-magnifying-glass-dollar me-1"></i> En Revisión
+                                </button>
+                                <button type="button" class="btn btn-outline-danger btn-sm fw-bold flex-fill" id="btnTxObservarMaster">
+                                    <i class="fas fa-ban me-1"></i> Observar / Rechazar
+                                </button>
+                            </div>
+                        </form>
+                        <?php endif; ?>
+                    </div>
+
+                    <div class="col-12 col-lg-6">
+                        <h6 class="fw-bold text-secondary small mb-2"><i class="fas fa-image me-1"></i>Comprobante Digital Adjunto</h6>
+                        <div class="comprobante-preview-box mb-3" id="txComprobantePreviewBox">
+                            <span class="text-muted">Sin comprobante adjunto</span>
+                        </div>
+
+                        <h6 class="fw-bold text-secondary small mb-2"><i class="fas fa-clock-rotate-left me-1"></i>Historial Trazable de Intentos y Subsanaciones</h6>
+                        <div id="txTimelineIntentos" class="border rounded-3 bg-light p-2.5" style="max-height: 250px; overflow-y: auto;">
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer bg-light">
+                <a href="#" target="_blank" id="btnTxDescargarReciboPdf" class="btn btn-primary fw-bold">
+                    <i class="fas fa-file-pdf me-1"></i> Emitir Recibo de Pago PDF Auditable
+                </a>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+            </div>
+        </div>
+    </div>
+</div>

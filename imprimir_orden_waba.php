@@ -9,6 +9,7 @@ date_default_timezone_set('America/Caracas');
 
 require_once __DIR__ . '/includes/libs/pdf/fpdf.php';
 require_once __DIR__ . '/core/crm_sprint2_helper.php';
+require_once __DIR__ . '/core/audit.php';
 require_once __DIR__ . '/core/services/WabaBillingGuardService.php';
 
 if (!function_exists('starfi_pdf_txt')) {
@@ -904,6 +905,607 @@ if (!function_exists('starfi_build_waba_order_pdf_binary')) {
     }
 }
 
+if (!function_exists('starfi_prepare_waba_payment_receipt_view_model')) {
+    /**
+     * Prepara el View-Model auditable para un Recibo de Pago Transaccional / Consolidado Multi-Factura (OT 2/5)
+     * desde `waba_ordenes_pagos` + `waba_ordenes_pagos_items`, aplicando VES-First BCV y aislamiento Multi-Sede.
+     */
+    function starfi_prepare_waba_payment_receipt_view_model(
+        array $pago,
+        array $sede,
+        array $emp_base,
+        array $perfil_emp,
+        array $items,
+        array $historial = []
+    ): array {
+        $id_pago    = intval($pago['id'] ?? 0);
+        $codigoPago = !empty($pago['codigo_pago'])
+            ? (string)$pago['codigo_pago']
+            : ('PAG-' . date('Y') . '-' . str_pad((string)$id_pago, 5, '0', STR_PAD_LEFT));
+        $tasaBcv    = round(max(0.0001, floatval($pago['tasa_bcv'] ?? 1.0)), 4);
+        $fuenteTasa = trim((string)($pago['fuente_tasa'] ?? 'BCV_OFICIAL'));
+        $intentoNro = max(1, intval($pago['intento_nro'] ?? 1));
+
+        $normItems = [];
+        $sumUsd    = 0.00;
+        $sumVes    = 0.00;
+        foreach ($items as $it) {
+            $oid       = intval($it['id_orden'] ?? 0);
+            $codOrd    = !empty($it['codigo_orden']) ? (string)$it['codigo_orden'] : ('NC-' . str_pad((string)$oid, 4, '0', STR_PAD_LEFT));
+            $mOrdUsd   = round(max(0.0, floatval($it['monto_orden_usd'] ?? 0)), 2);
+            $mAplUsd   = round(max(0.0, floatval($it['monto_aplicado_usd'] ?? 0)), 2);
+            $mAplVes   = isset($it['monto_aplicado_ves']) && floatval($it['monto_aplicado_ves']) > 0
+                ? round(floatval($it['monto_aplicado_ves']), 2)
+                : round($mAplUsd * $tasaBcv, 2);
+            $perDesde  = substr((string)($it['fecha_desde'] ?? ''), 0, 10);
+            $perHasta  = substr((string)($it['fecha_hasta'] ?? ''), 0, 10);
+            $estOrden  = strtoupper(trim((string)($it['estado_orden'] ?? 'PENDIENTE')));
+
+            $sumUsd = round($sumUsd + $mAplUsd, 2);
+            $sumVes = round($sumVes + $mAplVes, 2);
+
+            $normItems[] = [
+                'id_orden'           => $oid,
+                'codigo_orden'       => $codOrd,
+                'periodo'            => ($perDesde !== '' && $perHasta !== '') ? ($perDesde . ' al ' . $perHasta) : 'Consolidado',
+                'monto_orden_usd'    => $mOrdUsd,
+                'monto_aplicado_usd' => $mAplUsd,
+                'monto_aplicado_ves' => $mAplVes,
+                'estado_orden'       => $estOrden,
+            ];
+        }
+
+        if (empty($normItems)) {
+            $mPagoUsd = round(max(0.0, floatval($pago['monto_total_usd'] ?? 0)), 2);
+            $mPagoVes = round($mPagoUsd * $tasaBcv, 2);
+            $sumUsd   = $mPagoUsd;
+            $sumVes   = $mPagoVes;
+            $oidPrin  = intval($pago['id_orden_principal'] ?? 0);
+            $normItems[] = [
+                'id_orden'           => $oidPrin,
+                'codigo_orden'       => $oidPrin > 0 ? ('Orden #' . $oidPrin) : $codigoPago,
+                'periodo'            => substr((string)($pago['fecha_pago'] ?? date('Y-m-d')), 0, 10),
+                'monto_orden_usd'    => $mPagoUsd,
+                'monto_aplicado_usd' => $mPagoUsd,
+                'monto_aplicado_ves' => $mPagoVes,
+                'estado_orden'       => 'REGISTRADO',
+            ];
+        }
+
+        $cliente_nombre = trim((string)($perfil_emp['nombre_comercial'] ?? ($perfil_emp['razon_social'] ?? ($sede['nombre_sede'] ?? 'Sucursal Cliente'))));
+        $cliente_razon  = trim((string)($perfil_emp['razon_social'] ?? ($sede['razon_social'] ?? ($sede['nombre_sede'] ?? $cliente_nombre))));
+        $cliente_rif    = trim((string)($perfil_emp['rif'] ?? ($sede['rif'] ?? ($sede['rif_sede'] ?? 'N/A')))) ?: 'N/A';
+        $cliente_dir    = trim((string)($perfil_emp['direccion_fiscal'] ?? ($perfil_emp['direccion'] ?? ($sede['direccion'] ?? ''))));
+        $cliente_correo = trim((string)($perfil_emp['correo_corporativo'] ?? ($perfil_emp['email'] ?? ($sede['gerente_email'] ?? ''))));
+
+        $root_real = realpath(__DIR__);
+        $cliente_logo_abs = '';
+        $logoRelRaw = trim((string)($perfil_emp['logo_ruta'] ?? ($perfil_emp['logo_url'] ?? ($perfil_emp['logo_empresa'] ?? ''))));
+        if ($logoRelRaw !== '' && $root_real) {
+            $cleanRel = ltrim(str_replace('\\', '/', $logoRelRaw), './');
+            if (stripos($cleanRel, 'identidad_visual/logos/') === false) {
+                foreach ([$cleanRel, 'uploads/empresa/' . basename($cleanRel), 'assets/uploads/empresa/' . basename($cleanRel)] as $candRel) {
+                    $candAbs = realpath($root_real . '/' . $candRel);
+                    if ($candAbs && strpos($candAbs, $root_real) === 0 && is_file($candAbs)) {
+                        $cliente_logo_abs = $candAbs;
+                        break;
+                    }
+                }
+            }
+        }
+
+        $compRel = trim((string)($pago['comprobante_ruta'] ?? ''));
+        $compAbs = '';
+        $compEsPdf = false;
+        if ($compRel !== '' && $root_real) {
+            $compClean = ltrim(str_replace('\\', '/', $compRel), './');
+            $compFull  = realpath($root_real . '/' . $compClean);
+            if ($compFull && strpos($compFull, $root_real) === 0 && is_file($compFull)) {
+                $finfoC = new finfo(FILEINFO_MIME_TYPE);
+                $cMime  = strtolower(trim((string)@$finfoC->file($compFull)));
+                if (in_array($cMime, ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'], true)) {
+                    $compAbs = $compFull;
+                } elseif ($cMime === 'application/pdf') {
+                    $compEsPdf = true;
+                }
+            }
+        }
+
+        $estPago = strtoupper(trim((string)($pago['estado'] ?? 'REPORTADO')));
+        $esConsol = (count($normItems) > 1 || intval($pago['es_consolidado'] ?? 0) === 1);
+        if ($estPago === 'VERIFICADO') {
+            $tituloDoc = $esConsol ? 'Recibo Consolidado' : 'Recibo de Pago';
+            $estadoTxt = 'VERIFICADO Y ACREDITADO';
+            $estadoRgb = [22, 163, 74];
+        } elseif ($estPago === 'OBSERVADO_RECHAZADO') {
+            $tituloDoc = 'Constancia Observada';
+            $estadoTxt = 'OBSERVADO / RECHAZADO';
+            $estadoRgb = [220, 38, 38];
+        } else {
+            $tituloDoc = 'Constancia de Pago';
+            $estadoTxt = ($estPago === 'EN_REVISION') ? 'EN REVISIÓN MASTER' : 'REPORTADO (PEND. VERIF.)';
+            $estadoRgb = [2, 132, 199];
+        }
+
+        $fPagoRaw = (string)($pago['fecha_pago'] ?? ($pago['created_at'] ?? date('Y-m-d H:i:s')));
+        $fechaPagoYmd = strtotime($fPagoRaw) ? date('Y-m-d', strtotime($fPagoRaw)) : date('Y-m-d');
+        $fechaVerif   = !empty($pago['fecha_verificacion']) ? substr((string)$pago['fecha_verificacion'], 0, 16) : '';
+
+        return [
+            'id_pago'               => $id_pago,
+            'codigo_documento'      => $codigoPago,
+            'titulo_doc'            => $tituloDoc,
+            'estado_pago'           => $estPago,
+            'texto_estado'          => $estadoTxt,
+            'estado_rgb'            => $estadoRgb,
+            'es_consolidado'        => $esConsol,
+            'cantidad_ordenes'      => count($normItems),
+            'intento_nro'           => $intentoNro,
+            'id_pago_origen'        => !empty($pago['id_pago_origen']) ? intval($pago['id_pago_origen']) : 0,
+            'subsanado_por_pago_id' => !empty($pago['subsanado_por_pago_id']) ? intval($pago['subsanado_por_pago_id']) : 0,
+            'fecha_pago'            => $fechaPagoYmd,
+            'fecha_verificacion'    => $fechaVerif,
+            'metodo_pago'           => trim((string)($pago['metodo_pago'] ?? 'No especificado')),
+            'referencia_pago'       => trim((string)($pago['referencia_pago'] ?? 'N/A')),
+            'banco_emisor'          => trim((string)($pago['banco_emisor'] ?? '')),
+            'titular_emisor'        => trim((string)($pago['titular_emisor'] ?? '')),
+            'tasa_bcv'              => $tasaBcv,
+            'fuente_tasa'           => $fuenteTasa,
+            'monto_total_usd'       => $sumUsd,
+            'monto_equivalente_ves' => $sumVes,
+            'monto_declarado_ves'   => ($pago['monto_declarado_ves'] !== null && floatval($pago['monto_declarado_ves']) > 0) ? round(floatval($pago['monto_declarado_ves']), 2) : null,
+            'notas_reporte'         => trim((string)($pago['notas_reporte'] ?? '')),
+            'motivo_observacion'    => trim((string)($pago['motivo_observacion'] ?? '')),
+            'notas_verificacion'    => trim((string)($pago['notas_verificacion'] ?? '')),
+            'nombre_sede'           => (string)($sede['nombre_sede'] ?? ('Sede #' . intval($pago['id_sede'] ?? 0))),
+            'cliente_nombre'        => $cliente_nombre,
+            'cliente_razon'         => $cliente_razon,
+            'cliente_rif'           => $cliente_rif,
+            'cliente_direccion'     => $cliente_dir,
+            'cliente_correo'        => $cliente_correo,
+            'cliente_logo_abs'      => $cliente_logo_abs,
+            'seal_abs'              => realpath(__DIR__ . '/docs/identidad_visual/logos/isologo_ni.png') ?: '',
+            'comprobante_abs'       => $compAbs,
+            'comprobante_es_pdf'    => $compEsPdf,
+            'items'                 => $normItems,
+            'historial'             => $historial,
+        ];
+    }
+}
+
+if (!function_exists('starfi_create_waba_payment_receipt_fpdf')) {
+    /**
+     * Construye el Recibo de Pago PDF Auditable (FPDF 1.85, A4) con desglose de órdenes cubiertas (1..N),
+     * equivalencia VES-First a tasa oficial BCV, trazabilidad de intentos/subsanación y sello Starfi.
+     */
+    function starfi_create_waba_payment_receipt_fpdf(array $vm, array &$tempFiles): StarfiOrdenWabaPDF {
+        $clientLogoResolved = starfi_resolve_pdf_embeddable_image((string)$vm['cliente_logo_abs'], $tempFiles);
+        $sealLogoResolved   = starfi_resolve_pdf_embeddable_image((string)$vm['seal_abs'], $tempFiles);
+        $compImgResolved    = starfi_resolve_pdf_embeddable_image((string)$vm['comprobante_abs'], $tempFiles);
+
+        $pdf = new StarfiOrdenWabaPDF('P', 'mm', 'A4');
+        $pdf->clientLogoPath       = $clientLogoResolved['path'];
+        $pdf->clientLogoType       = $clientLogoResolved['type'];
+        $pdf->sealLogoPath         = $sealLogoResolved['path'];
+        $pdf->clientCommercialName = $vm['cliente_nombre'];
+        $pdf->clientLegalName      = $vm['cliente_razon'];
+        $pdf->clientRif            = $vm['cliente_rif'];
+        $pdf->clientAddress        = $vm['cliente_direccion'];
+        $pdf->sedeLabel            = $vm['nombre_sede'];
+        $pdf->docTitle             = $vm['titulo_doc'];
+        $pdf->docCode              = $vm['codigo_documento'];
+        $pdf->fechaEmision         = $vm['fecha_pago'];
+        $pdf->fechaVencimiento     = $vm['fecha_verificacion'] !== '' ? substr($vm['fecha_verificacion'], 0, 10) : $vm['fecha_pago'];
+        $pdf->estadoTexto          = $vm['texto_estado'];
+        $pdf->estadoRgb            = $vm['estado_rgb'];
+        $pdf->footerNote           = 'Recibo auditable de gestión de pagos WABA (Protocolo VES-First BCV).';
+
+        $pdf->AliasNbPages();
+        $pdf->SetMargins(12, 12, 12);
+        $pdf->SetAuthor('STARFI CRM', true);
+        $pdf->SetCreator('STARFI CRM Financial Engine FPDF', true);
+        // ORDEN CRÍTICO FPDF (CHK-UIX-03): SetTitle() estrictamente ANTES de SetAutoPageBreak()
+        $pdf->SetTitle($vm['titulo_doc'] . ' ' . $vm['codigo_documento'] . ' - ' . $vm['nombre_sede'], true);
+        $pdf->SetAutoPageBreak(true, 22);
+        $pdf->AddPage();
+
+        // 1. Ficha Ejecutiva de la Transacción
+        $boxY = $pdf->GetY();
+        $pdf->SetFillColor(248, 250, 252);
+        $pdf->SetDrawColor(226, 232, 240);
+        $pdf->Rect(12, $boxY, 186, 24, 'DF');
+
+        $pdf->SetXY(15, $boxY + 2.5);
+        $pdf->SetFont('helvetica', 'B', 7.5);
+        $pdf->SetTextColor(232, 91, 20);
+        $tipoModalidad = $vm['es_consolidado']
+            ? ('PAGO CONSOLIDADO MULTI-FACTURA (' . $vm['cantidad_ordenes'] . ' ÓRDENES CUBIERTAS)')
+            : 'PAGO TRANSACCIONAL WABA (INTENTO #' . $vm['intento_nro'] . ')';
+        $pdf->Cell(180, 4, starfi_pdf_txt($tipoModalidad), 0, 1, 'L');
+
+        $pdf->SetX(15);
+        $pdf->SetFont('helvetica', 'B', 9.2);
+        $pdf->SetTextColor(15, 23, 42);
+        $pdf->Cell(95, 4.8, starfi_pdf_txt('Sucursal: ' . $vm['nombre_sede'] . '  (RIF: ' . $vm['cliente_rif'] . ')'), 0, 0, 'L');
+        $pdf->SetFont('helvetica', '', 8.3);
+        $pdf->SetTextColor(51, 65, 85);
+        $pdf->Cell(85, 4.8, starfi_pdf_txt('Método: ' . $vm['metodo_pago'] . '  |  Ref: ' . $vm['referencia_pago']), 0, 1, 'R');
+
+        $pdf->SetX(15);
+        $pdf->SetFont('helvetica', '', 8);
+        $extraEmisor = [];
+        if ($vm['banco_emisor'] !== '') $extraEmisor[] = 'Banco: ' . $vm['banco_emisor'];
+        if ($vm['titular_emisor'] !== '') $extraEmisor[] = 'Titular: ' . $vm['titular_emisor'];
+        $emisorLine = !empty($extraEmisor) ? implode('  |  ', $extraEmisor) : ('Intento Auditable #' . $vm['intento_nro']);
+        $pdf->Cell(95, 4.5, starfi_pdf_txt(starfi_pdf_ellipsis($emisorLine, 58)), 0, 0, 'L');
+        $pdf->Cell(85, 4.5, starfi_pdf_txt('Tasa Oficial BCV: Bs. ' . number_format($vm['tasa_bcv'], 4, ',', '.') . ' / USD (' . $vm['fuente_tasa'] . ')'), 0, 1, 'R');
+
+        $pdf->SetY($boxY + 28);
+
+        // 2. Tabla de Desglose de Órdenes / Facturas Cubiertas (VES-First)
+        $pdf->SetFillColor(15, 23, 42);
+        $pdf->SetTextColor(255, 255, 255);
+        $pdf->SetFont('helvetica', 'B', 8.2);
+        $pdf->Cell(186, 6.2, starfi_pdf_txt('  DESGLOSE DE ÓRDENES DE COBRO CUBIERTAS POR ESTA TRANSACCIÓN (PROTOCOLO VES-FIRST)'), 0, 1, 'L', true);
+
+        $wCod = 34; $wPer = 48; $wFac = 30; $wApl = 30; $wVes = 44;
+        $pdf->SetFillColor(241, 245, 249);
+        $pdf->SetTextColor(51, 65, 85);
+        $pdf->SetDrawColor(203, 213, 225);
+        $pdf->SetFont('helvetica', 'B', 7.8);
+        $pdf->Cell($wCod, 6, starfi_pdf_txt('Documento / Orden'), 1, 0, 'L', true);
+        $pdf->Cell($wPer, 6, starfi_pdf_txt('Periodo Facturado'), 1, 0, 'C', true);
+        $pdf->Cell($wFac, 6, starfi_pdf_txt('Monto Factura'), 1, 0, 'R', true);
+        $pdf->Cell($wApl, 6, starfi_pdf_txt('Aplicado (USD)'), 1, 0, 'R', true);
+        $pdf->Cell($wVes, 6, starfi_pdf_txt('Equiv. VES-First (Bs.)'), 1, 1, 'R', true);
+
+        $pdf->SetFont('helvetica', '', 8);
+        $pdf->SetTextColor(30, 41, 59);
+        foreach ($vm['items'] as $idx => $it) {
+            $fill = ($idx % 2 === 1);
+            $pdf->SetFillColor(248, 250, 252);
+            $lblDoc = $it['codigo_orden'] . ($it['id_orden'] > 0 ? (' (#' . $it['id_orden'] . ')') : '');
+            $pdf->Cell($wCod, 6.0, starfi_pdf_txt(starfi_pdf_ellipsis($lblDoc, 22)), 'LRB', 0, 'L', $fill);
+            $pdf->Cell($wPer, 6.0, starfi_pdf_txt($it['periodo']), 'RB', 0, 'C', $fill);
+            $pdf->Cell($wFac, 6.0, '$' . number_format($it['monto_orden_usd'], 2) . ' USD', 'RB', 0, 'R', $fill);
+            $pdf->SetFont('helvetica', 'B', 8);
+            $pdf->Cell($wApl, 6.0, '$' . number_format($it['monto_aplicado_usd'], 2) . ' USD', 'RB', 0, 'R', $fill);
+            $pdf->Cell($wVes, 6.0, 'Bs. ' . number_format($it['monto_aplicado_ves'], 2, ',', '.'), 'RB', 1, 'R', $fill);
+            $pdf->SetFont('helvetica', '', 8);
+        }
+
+        // 3. Cuadro Dual de Totales (VES-First + USD)
+        $pdf->Ln(4);
+        $totX = $pdf->GetPageWidth() - 12 - 92;
+        $pdf->SetX($totX);
+        $pdf->SetFont('helvetica', '', 8.3);
+        $pdf->SetTextColor(71, 85, 105);
+        $pdf->SetDrawColor(226, 232, 240);
+        $pdf->Cell(52, 5.5, starfi_pdf_txt('Tasa Oficial BCV Aplicada:'), 'LTB', 0, 'L');
+        $pdf->Cell(40, 5.5, starfi_pdf_txt('Bs. ' . number_format($vm['tasa_bcv'], 4, ',', '.') . ' / USD'), 'RTB', 1, 'R');
+
+        $pdf->SetX($totX);
+        $pdf->SetFont('helvetica', 'B', 8.8);
+        $pdf->SetTextColor(22, 101, 52);
+        $pdf->Cell(52, 6.0, starfi_pdf_txt('Total Exacto VES-First (Bs.):'), 'LB', 0, 'L');
+        $pdf->Cell(40, 6.0, starfi_pdf_txt('Bs. ' . number_format($vm['monto_equivalente_ves'], 2, ',', '.')), 'RB', 1, 'R');
+
+        $pdf->SetX($totX);
+        $pdf->SetFillColor(237, 242, 247);
+        $pdf->SetFont('helvetica', 'B', 9.8);
+        $pdf->SetTextColor(15, 23, 42);
+        $pdf->Cell(52, 7.2, starfi_pdf_txt('TOTAL APLICADO (USD):'), 1, 0, 'L', true);
+        $pdf->SetTextColor(232, 91, 20);
+        $pdf->Cell(40, 7.2, '$' . number_format($vm['monto_total_usd'], 2) . ' USD', 1, 1, 'R', true);
+
+        // 4. Bloque de Trazabilidad, Observaciones y Miniatura del Comprobante (acotada a 38x32 mm)
+        $pdf->Ln(5);
+        $boxH = ($compImgResolved['path'] !== '') ? 40 : 28;
+        if ($pdf->GetY() + $boxH > ($pdf->GetPageHeight() - 24)) {
+            $pdf->AddPage();
+        }
+        $audY = $pdf->GetY();
+        if ($vm['estado_pago'] === 'VERIFICADO') {
+            $pdf->SetFillColor(240, 253, 244);
+            $pdf->SetDrawColor(22, 163, 74);
+            $hdrRgb = [22, 101, 52];
+            $hdrTxt = 'CERTIFICACIÓN DE CONCILIACIÓN Y AUDITORÍA MASTER';
+        } elseif ($vm['estado_pago'] === 'OBSERVADO_RECHAZADO') {
+            $pdf->SetFillColor(254, 242, 242);
+            $pdf->SetDrawColor(220, 38, 38);
+            $hdrRgb = [185, 28, 28];
+            $hdrTxt = 'REGISTRO DE OBSERVACIÓN / RECHAZO (REQUIERE SUBSANACIÓN)';
+        } else {
+            $pdf->SetFillColor(240, 249, 255);
+            $pdf->SetDrawColor(2, 132, 199);
+            $hdrRgb = [3, 105, 161];
+            $hdrTxt = 'CONSTANCIA DE REPORTE TRANSACCIONAL EN REVISIÓN';
+        }
+        $pdf->Rect(12, $audY, 186, $boxH, 'DF');
+
+        $pdf->SetXY(15, $audY + 2.5);
+        $pdf->SetFont('helvetica', 'B', 8.3);
+        $pdf->SetTextColor($hdrRgb[0], $hdrRgb[1], $hdrRgb[2]);
+        $pdf->Cell(135, 4.5, starfi_pdf_txt($hdrTxt), 0, 1, 'L');
+
+        $pdf->SetX(15);
+        $pdf->SetFont('helvetica', '', 7.8);
+        $pdf->SetTextColor(30, 41, 59);
+        $trazaLine = 'Expediente: ' . $vm['codigo_documento'] . ' (Intento #' . $vm['intento_nro'] . ')';
+        if ($vm['id_pago_origen'] > 0) {
+            $trazaLine .= '  |  Subsana intento previo #' . $vm['id_pago_origen'];
+        }
+        if ($vm['fecha_verificacion'] !== '') {
+            $trazaLine .= '  |  Dictamen: ' . $vm['fecha_verificacion'];
+        }
+        $pdf->Cell(135, 4.2, starfi_pdf_txt($trazaLine), 0, 1, 'L');
+
+        $detalleAud = '';
+        if ($vm['motivo_observacion'] !== '') {
+            $detalleAud = 'Motivo Observación MASTER: ' . $vm['motivo_observacion'];
+        } elseif ($vm['notas_verificacion'] !== '') {
+            $detalleAud = 'Dictamen MASTER: ' . $vm['notas_verificacion'];
+        } elseif ($vm['notas_reporte'] !== '') {
+            $detalleAud = 'Detalle Reportado: ' . $vm['notas_reporte'];
+        }
+        if ($detalleAud !== '') {
+            $oneLine = preg_replace('/\s+/u', ' ', trim($detalleAud));
+            $pdf->SetX(15);
+            $pdf->SetFont('helvetica', '', 7.5);
+            $pdf->SetTextColor(71, 85, 105);
+            $pdf->MultiCell(135, 3.8, starfi_pdf_txt(mb_substr((string)$oneLine, 0, 175, 'UTF-8')), 0, 'L');
+        }
+
+        if ($compImgResolved['path'] !== '' && is_file($compImgResolved['path'])) {
+            try {
+                $szComp = @getimagesize($compImgResolved['path']);
+                $cwPx = (is_array($szComp) && !empty($szComp[0])) ? (float)$szComp[0] : 160.0;
+                $chPx = (is_array($szComp) && !empty($szComp[1])) ? (float)$szComp[1] : 120.0;
+                $fitComp = starfi_fit_pdf_box($cwPx, $chPx, 38.0, 32.0);
+                $compX = 156.0 + max(0.0, (38.0 - $fitComp['w']) / 2.0);
+                $compY = ($audY + 4.0) + max(0.0, (32.0 - $fitComp['h']) / 2.0);
+                $pdf->Image($compImgResolved['path'], $compX, $compY, $fitComp['w'], $fitComp['h'], $compImgResolved['type']);
+            } catch (Throwable $eComp) {
+                // Continuar sin interrumpir generación documental
+            }
+        }
+
+        if (count($vm['historial']) > 1) {
+            $pdf->Ln(4);
+            if ($pdf->GetY() + 20 > ($pdf->GetPageHeight() - 24)) {
+                $pdf->AddPage();
+            }
+            $pdf->SetFont('helvetica', 'B', 7.8);
+            $pdf->SetTextColor(51, 65, 85);
+            $pdf->Cell(186, 5, starfi_pdf_txt('HISTORIAL AUDITABLE DE INTENTOS Y SUBSANACIONES:'), 0, 1, 'L');
+            $pdf->SetFont('helvetica', '', 7.4);
+            foreach ($vm['historial'] as $hRow) {
+                $hLine = ' - Intento #' . intval($hRow['intento_nro'] ?? 1) . ' [' . ($hRow['codigo_pago'] ?? '') . ']: ' .
+                         ($hRow['estado'] ?? '') . ' | ' . ($hRow['metodo_pago'] ?? '') . ' Ref: ' . ($hRow['referencia_pago'] ?? '-') .
+                         ' | $' . number_format(floatval($hRow['monto_total_usd'] ?? 0), 2) . ' USD';
+                if (!empty($hRow['motivo_observacion'])) {
+                    $hLine .= ' | Obs: ' . mb_substr(preg_replace('/\s+/u', ' ', (string)$hRow['motivo_observacion']), 0, 65, 'UTF-8');
+                }
+                $pdf->Cell(186, 4.2, starfi_pdf_txt($hLine), 0, 1, 'L');
+            }
+        }
+
+        return $pdf;
+    }
+}
+
+if (!function_exists('starfi_build_waba_payment_receipt_pdf_binary')) {
+    /**
+     * Genera en memoria el binario `%PDF-1.x` del Recibo de Pago verificable (1:1 o Consolidado Multi-Factura).
+     */
+    function starfi_build_waba_payment_receipt_pdf_binary(
+        array $pago,
+        array $sede,
+        array $emp_base,
+        array $perfil_emp,
+        array $items,
+        array $historial = []
+    ): string {
+        $tempFiles = [];
+        try {
+            $vm  = starfi_prepare_waba_payment_receipt_view_model($pago, $sede, $emp_base, $perfil_emp, $items, $historial);
+            $pdf = starfi_create_waba_payment_receipt_fpdf($vm, $tempFiles);
+            return (string)$pdf->Output('S');
+        } finally {
+            foreach ($tempFiles as $tf) {
+                if ($tf !== '' && is_file($tf)) {
+                    @unlink($tf);
+                }
+            }
+        }
+    }
+}
+
+if (!function_exists('starfi_fetch_waba_payment_receipt_context')) {
+    /**
+     * Carga desde BD todos los insumos auditables de un pago transaccional (`waba_ordenes_pagos`),
+     * sus órdenes cubiertas (`waba_ordenes_pagos_items` + `waba_ordenes_cobro`), su cadena de intentos
+     * y el perfil corporativo estrictamente aislado por sede (`empresa_perfil WHERE id_sede = ?`).
+     */
+    function starfi_fetch_waba_payment_receipt_context($con, int $idPago): ?array {
+        if (!($con instanceof mysqli) || $idPago <= 0) {
+            return null;
+        }
+        $stmtP = $con->prepare("SELECT * FROM waba_ordenes_pagos WHERE id = ? LIMIT 1");
+        $pago = null;
+        if ($stmtP) {
+            $stmtP->bind_param("i", $idPago);
+            $stmtP->execute();
+            $resP = $stmtP->get_result();
+            $pago = ($resP && $resP->num_rows > 0) ? $resP->fetch_assoc() : null;
+            $stmtP->close();
+        }
+        if (!$pago) {
+            return null;
+        }
+
+        $idSede = intval($pago['id_sede'] ?? 0);
+        $sede = [];
+        if ($idSede > 0) {
+            $stmtS = $con->prepare("SELECT * FROM sedes WHERE id = ? LIMIT 1");
+            if ($stmtS) {
+                $stmtS->bind_param("i", $idSede);
+                $stmtS->execute();
+                $resS = $stmtS->get_result();
+                $sede = ($resS && $resS->num_rows > 0) ? $resS->fetch_assoc() : [];
+                $stmtS->close();
+            }
+        }
+
+        $idEmpresa = intval($sede['id_empresa'] ?? 0);
+        $empBase = [];
+        if ($idEmpresa > 0) {
+            $stmtEmp = @$con->prepare("SELECT * FROM empresas WHERE id = ? LIMIT 1");
+            if ($stmtEmp) {
+                $stmtEmp->bind_param("i", $idEmpresa);
+                if ($stmtEmp->execute()) {
+                    $resEmp = $stmtEmp->get_result();
+                    $empBase = ($resEmp && $resEmp->num_rows > 0) ? $resEmp->fetch_assoc() : [];
+                }
+                $stmtEmp->close();
+            }
+        }
+
+        $perfilEmp = [];
+        $empPerfilCols = [];
+        $resCols = @$con->prepare("SHOW COLUMNS FROM empresa_perfil");
+        if ($resCols && $resCols->execute()) {
+            $rc = $resCols->get_result();
+            while ($rc && ($col = $rc->fetch_assoc())) {
+                $empPerfilCols[$col['Field']] = true;
+            }
+            $resCols->close();
+        }
+        if (!empty($empPerfilCols) && isset($empPerfilCols['id_sede']) && $idSede > 0) {
+            $stmtProf = $con->prepare("SELECT * FROM empresa_perfil WHERE id_sede = ? ORDER BY id ASC LIMIT 1");
+            if ($stmtProf) {
+                $stmtProf->bind_param("i", $idSede);
+                $stmtProf->execute();
+                $resProf = $stmtProf->get_result();
+                $perfilEmp = ($resProf && $resProf->num_rows > 0) ? $resProf->fetch_assoc() : [];
+                $stmtProf->close();
+            }
+        }
+        if (empty($perfilEmp)) {
+            $perfilEmp = [
+                'nombre_comercial'   => (string)($sede['nombre_sede'] ?? ('Sede #' . $idSede)),
+                'razon_social'       => (string)($sede['razon_social'] ?? ($sede['nombre_sede'] ?? ('Sede #' . $idSede))),
+                'rif'                => (string)($sede['rif'] ?? ($sede['rif_sede'] ?? 'N/A')),
+                'direccion_fiscal'   => (string)($sede['direccion'] ?? ''),
+                'telefono'           => (string)($sede['gerente_telefono'] ?? ($sede['telefono'] ?? '')),
+                'correo_corporativo' => (string)($sede['gerente_email'] ?? ($sede['correo_notificaciones'] ?? ($sede['email'] ?? ''))),
+                'logo_ruta'          => '',
+            ];
+        }
+
+        $items = [];
+        $stmtIt = $con->prepare(
+            "SELECT pi.*, o.codigo_orden, o.fecha_desde, o.fecha_hasta, o.estado AS estado_orden
+             FROM waba_ordenes_pagos_items pi
+             LEFT JOIN waba_ordenes_cobro o ON o.id = pi.id_orden
+             WHERE pi.id_pago = ?
+             ORDER BY pi.id ASC"
+        );
+        if ($stmtIt) {
+            $stmtIt->bind_param("i", $idPago);
+            $stmtIt->execute();
+            $resIt = $stmtIt->get_result();
+            while ($resIt && ($rIt = $resIt->fetch_assoc())) {
+                $items[] = $rIt;
+            }
+            $stmtIt->close();
+        }
+
+        // Reconstruir cadena completa de intentos (hacia atrás hasta la raíz y hacia adelante hasta el último intento)
+        $visited = [];
+        $rootId = $idPago;
+        $cursor = $pago;
+        $guard = 0;
+        while (!empty($cursor['id_pago_origen']) && $guard < 25) {
+            $guard++;
+            $parentId = intval($cursor['id_pago_origen']);
+            if ($parentId <= 0 || isset($visited[$parentId])) {
+                break;
+            }
+            $visited[$parentId] = true;
+            $stmtPar = $con->prepare("SELECT * FROM waba_ordenes_pagos WHERE id = ? LIMIT 1");
+            $parRow = null;
+            if ($stmtPar) {
+                $stmtPar->bind_param("i", $parentId);
+                $stmtPar->execute();
+                $resPar = $stmtPar->get_result();
+                $parRow = ($resPar && $resPar->num_rows > 0) ? $resPar->fetch_assoc() : null;
+                $stmtPar->close();
+            }
+            if (!$parRow) {
+                break;
+            }
+            $rootId = intval($parRow['id']);
+            $cursor = $parRow;
+        }
+
+        $historial = [];
+        $walkId = $rootId;
+        $seenWalk = [];
+        $guardF = 0;
+        while ($walkId > 0 && !isset($seenWalk[$walkId]) && $guardF < 25) {
+            $guardF++;
+            $seenWalk[$walkId] = true;
+            $stmtW = $con->prepare(
+                "SELECT id, codigo_pago, intento_nro, estado, metodo_pago, referencia_pago, monto_total_usd, motivo_observacion, subsanado_por_pago_id
+                 FROM waba_ordenes_pagos WHERE id = ? LIMIT 1"
+            );
+            $wRow = null;
+            if ($stmtW) {
+                $stmtW->bind_param("i", $walkId);
+                $stmtW->execute();
+                $resW = $stmtW->get_result();
+                $wRow = ($resW && $resW->num_rows > 0) ? $resW->fetch_assoc() : null;
+                $stmtW->close();
+            }
+            if (!$wRow) {
+                break;
+            }
+            $historial[] = $wRow;
+            $walkId = intval($wRow['subsanado_por_pago_id'] ?? 0);
+        }
+
+        return [
+            'pago'       => $pago,
+            'sede'       => $sede,
+            'emp_base'   => $empBase,
+            'perfil_emp' => $perfilEmp,
+            'items'      => $items,
+            'historial'  => $historial,
+        ];
+    }
+}
+
+if (!function_exists('starfi_build_waba_payment_receipt_pdf_from_db')) {
+    /**
+     * Carga el expediente transaccional `id_pago` desde BD y devuelve su binario `%PDF-1.x`.
+     */
+    function starfi_build_waba_payment_receipt_pdf_from_db($con, int $idPago): string {
+        $ctx = starfi_fetch_waba_payment_receipt_context($con, $idPago);
+        if (!$ctx) {
+            return '';
+        }
+        return starfi_build_waba_payment_receipt_pdf_binary(
+            $ctx['pago'],
+            $ctx['sede'],
+            $ctx['emp_base'],
+            $ctx['perfil_emp'],
+            $ctx['items'],
+            $ctx['historial']
+        );
+    }
+}
+
 // Modo librería para pruebas unitarias / QA sin despacho HTTP inmediato
 if (defined('STARFI_PDF_LIB_MODE') && STARFI_PDF_LIB_MODE === true) {
     return;
@@ -921,16 +1523,201 @@ $id_sede_agente = intval($agente['id_sede'] ?? 0);
 
 session_write_close();
 
+$id_pago  = intval($_GET['id_pago'] ?? 0);
 $id_orden = intval($_GET['id'] ?? 0);
-if ($id_orden <= 0) {
+if ($id_pago <= 0 && $id_orden <= 0) {
     http_response_code(400);
-    exit('ID de Orden no válido.');
+    exit('ID de Orden o ID de Pago no válido.');
 }
 
 $con = getDbConnection();
 if (!$con) {
     http_response_code(500);
     exit('Error de conexión a la base de datos.');
+}
+
+// Despacho A: Recibo de Pago Transaccional / Consolidado Multi-Factura (?id_pago=<id>) — OT 2/5
+if ($id_pago > 0) {
+    if (!defined('WABA_BILLING_LIB_ONLY')) {
+        define('WABA_BILLING_LIB_ONLY', true);
+    }
+    require_once __DIR__ . '/modules/waba_ordenes/back_waba_ordenes.php';
+    ensureWabaBillingSchema($con);
+
+    $ctxPago = starfi_fetch_waba_payment_receipt_context($con, $id_pago);
+    if (!$ctxPago) {
+        http_response_code(404);
+        exit('Expediente de pago no encontrado.');
+    }
+    $id_sede_pago = intval($ctxPago['pago']['id_sede'] ?? 0);
+    if (!$es_master && ($id_sede_agente <= 0 || $id_sede_pago !== $id_sede_agente)) {
+        http_response_code(403);
+        exit('403 Forbidden');
+    }
+
+    $id_usuario_audit = intval($agente['id'] ?? 0);
+    registrar_auditoria(
+        'waba_ordenes',
+        'EMITIR_RECIBO_PAGO_PDF',
+        'Emisión de Recibo de Pago verificable ' . ($ctxPago['pago']['codigo_pago'] ?? ('PAG-' . $id_pago)),
+        null,
+        [
+            'id_pago'               => $id_pago,
+            'codigo_pago'           => $ctxPago['pago']['codigo_pago'] ?? '',
+            'intento_nro'           => intval($ctxPago['pago']['intento_nro'] ?? 1),
+            'estado'                => $ctxPago['pago']['estado'] ?? '',
+            'cantidad_ordenes'      => count($ctxPago['items']),
+            'monto_total_usd'       => floatval($ctxPago['pago']['monto_total_usd'] ?? 0),
+            'tasa_bcv'              => floatval($ctxPago['pago']['tasa_bcv'] ?? 1),
+            'monto_equivalente_ves' => floatval($ctxPago['pago']['monto_equivalente_ves'] ?? 0),
+        ],
+        $con,
+        $id_usuario_audit > 0 ? $id_usuario_audit : null,
+        $id_sede_pago > 0 ? $id_sede_pago : null
+    );
+
+    $vmPago = starfi_prepare_waba_payment_receipt_view_model(
+        $ctxPago['pago'],
+        $ctxPago['sede'],
+        $ctxPago['emp_base'],
+        $ctxPago['perfil_emp'],
+        $ctxPago['items'],
+        $ctxPago['historial']
+    );
+
+    if (($_GET['format'] ?? '') !== 'html') {
+        $tempFiles = [];
+        try {
+            $pdfPago = starfi_create_waba_payment_receipt_fpdf($vmPago, $tempFiles);
+            $pdfPago->Output('I', 'Recibo_Pago_' . $vmPago['codigo_documento'] . '.pdf');
+        } finally {
+            foreach ($tempFiles as $tf) {
+                if ($tf !== '' && is_file($tf)) {
+                    @unlink($tf);
+                }
+            }
+        }
+        exit;
+    }
+
+    // Vista HTML imprimible sin CDN (?id_pago=<id>&format=html)
+    $compUrlPago = '';
+    $compRelPago = trim((string)($ctxPago['pago']['comprobante_ruta'] ?? ''));
+    if ($compRelPago !== '') {
+        $baseCp = basename(str_replace('\\', '/', $compRelPago));
+        if ($baseCp !== '' && $baseCp !== '.' && $baseCp !== '..') {
+            $compUrlPago = 'ver_documento.php?tipo=comprobante_waba&file=' . rawurlencode($baseCp);
+        }
+    }
+    ?>
+    <!DOCTYPE html>
+    <html lang="es">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title><?= htmlspecialchars($vmPago['titulo_doc'] . ' ' . $vmPago['codigo_documento'], ENT_QUOTES, 'UTF-8') ?></title>
+        <link rel="icon" href="docs/identidad_visual/logos/isologo.ico" type="image/x-icon">
+        <style>
+            @font-face {
+                font-family: 'Gotham';
+                src: url('assets/fonts/GothamMedium.ttf') format('truetype');
+                font-weight: 400 700;
+                font-style: normal;
+                font-display: swap;
+            }
+            body { font-family: 'Gotham', sans-serif; font-size: 12.5px; color: #1e293b; margin: 0; padding: 22px; background: #fff; }
+            .hdr { width: 100%; border-collapse: collapse; border-bottom: 2px solid #e2e8f0; margin-bottom: 16px; }
+            .hdr td { vertical-align: top; padding-bottom: 10px; }
+            .tbl { width: 100%; border-collapse: collapse; margin: 14px 0; }
+            .tbl th { background: #0f172a; color: #fff; padding: 7px 8px; text-align: left; font-size: 11.5px; }
+            .tbl td { border-bottom: 1px solid #e2e8f0; padding: 7px 8px; }
+            .tot { width: 46%; margin-left: auto; border-collapse: collapse; margin-bottom: 16px; }
+            .tot td { padding: 5px 8px; border-bottom: 1px solid #e2e8f0; }
+            .box { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px; margin-top: 12px; }
+            .ftr { width: 100%; border-collapse: collapse; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 10px; }
+        </style>
+    </head>
+    <body>
+        <table class="hdr">
+            <tr>
+                <td>
+                    <strong><?= htmlspecialchars($vmPago['cliente_razon'], ENT_QUOTES, 'UTF-8') ?></strong><br>
+                    RIF / ID Fiscal: <?= htmlspecialchars($vmPago['cliente_rif'], ENT_QUOTES, 'UTF-8') ?> | Sede: <?= htmlspecialchars($vmPago['nombre_sede'], ENT_QUOTES, 'UTF-8') ?>
+                </td>
+                <td style="text-align: right;">
+                    <strong style="font-size: 18px; color: #1a365d; text-transform: uppercase;"><?= htmlspecialchars($vmPago['titulo_doc'], ENT_QUOTES, 'UTF-8') ?></strong><br>
+                    <strong>Expediente:</strong> <?= htmlspecialchars($vmPago['codigo_documento'], ENT_QUOTES, 'UTF-8') ?> (Intento #<?= intval($vmPago['intento_nro']) ?>)<br>
+                    <strong>Fecha Pago:</strong> <?= htmlspecialchars($vmPago['fecha_pago'], ENT_QUOTES, 'UTF-8') ?> | <strong>Estado:</strong> <?= htmlspecialchars($vmPago['texto_estado'], ENT_QUOTES, 'UTF-8') ?>
+                </td>
+            </tr>
+        </table>
+
+        <div class="box">
+            <strong>Método:</strong> <?= htmlspecialchars($vmPago['metodo_pago'], ENT_QUOTES, 'UTF-8') ?> |
+            <strong>Referencia / TxID:</strong> <?= htmlspecialchars($vmPago['referencia_pago'], ENT_QUOTES, 'UTF-8') ?> |
+            <strong>Tasa Oficial BCV:</strong> Bs. <?= number_format($vmPago['tasa_bcv'], 4, ',', '.') ?> / USD (<?= htmlspecialchars($vmPago['fuente_tasa'], ENT_QUOTES, 'UTF-8') ?>)
+        </div>
+
+        <table class="tbl">
+            <thead>
+                <tr>
+                    <th>Documento / Orden</th>
+                    <th>Periodo Facturado</th>
+                    <th style="text-align: right;">Monto Factura</th>
+                    <th style="text-align: right;">Aplicado (USD)</th>
+                    <th style="text-align: right;">Equiv. VES-First (Bs.)</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($vmPago['items'] as $itP): ?>
+                <tr>
+                    <td><strong><?= htmlspecialchars($itP['codigo_orden'], ENT_QUOTES, 'UTF-8') ?></strong></td>
+                    <td><?= htmlspecialchars($itP['periodo'], ENT_QUOTES, 'UTF-8') ?></td>
+                    <td style="text-align: right;">$<?= number_format($itP['monto_orden_usd'], 2) ?> USD</td>
+                    <td style="text-align: right; font-weight: 700;">$<?= number_format($itP['monto_aplicado_usd'], 2) ?> USD</td>
+                    <td style="text-align: right; font-weight: 700;">Bs. <?= number_format($itP['monto_aplicado_ves'], 2, ',', '.') ?></td>
+                </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+
+        <table class="tot">
+            <tr>
+                <td>Total Exacto VES-First (Bs.):</td>
+                <td style="text-align: right; font-weight: 700; color: #166534;">Bs. <?= number_format($vmPago['monto_equivalente_ves'], 2, ',', '.') ?></td>
+            </tr>
+            <tr>
+                <td><strong>TOTAL APLICADO (USD):</strong></td>
+                <td style="text-align: right; font-weight: 700; color: #E85B14;">$<?= number_format($vmPago['monto_total_usd'], 2) ?> USD</td>
+            </tr>
+        </table>
+
+        <?php if ($vmPago['motivo_observacion'] !== ''): ?>
+            <div class="box" style="border-color: #fca5a5; background: #fef2f2; color: #991b1b;">
+                <strong>Motivo de Observación / Rechazo MASTER:</strong> <?= htmlspecialchars($vmPago['motivo_observacion'], ENT_QUOTES, 'UTF-8') ?>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($compUrlPago !== '' && !$vmPago['comprobante_es_pdf']): ?>
+            <div class="box">
+                <strong>Soporte Digital Adjunto:</strong><br>
+                <img src="<?= htmlspecialchars($compUrlPago, ENT_QUOTES, 'UTF-8') ?>" style="max-width: 180px; max-height: 130px; margin-top: 6px; border: 1px solid #cbd5e1; border-radius: 4px;" alt="Comprobante">
+            </div>
+        <?php endif; ?>
+
+        <table class="ftr">
+            <tr>
+                <td style="font-size: 10.5px; color: #64748b;">Recibo auditable de gestión de pagos WABA (Protocolo VES-First BCV).</td>
+                <td style="text-align: right;">
+                    <strong style="font-size: 11px; color: #37414A; vertical-align: middle; margin-right: 6px;">Generado por Starfi</strong>
+                    <img src="docs/identidad_visual/logos/isologo_ni.png" style="height: 24px; vertical-align: middle;" alt="Generado por Starfi">
+                </td>
+            </tr>
+        </table>
+    </body>
+    </html>
+    <?php
+    exit;
 }
 
 // 1. Obtener datos de la orden vía mysqli_prepare()

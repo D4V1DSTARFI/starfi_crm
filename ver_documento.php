@@ -158,6 +158,18 @@ if ($exp_id > 0 || $tipo === 'expediente' || $tipo === 'expediente_legacy') {
     }
 
     if (!$row_comp) {
+        $stmt_cp = @$con->prepare("SELECT id, id_sede, comprobante_ruta FROM waba_ordenes_pagos WHERE comprobante_ruta = ? OR comprobante_ruta LIKE ? LIMIT 1");
+        if ($stmt_cp) {
+            $stmt_cp->bind_param("ss", $rel1, $likeComp);
+            if (@$stmt_cp->execute()) {
+                $res_cp = $stmt_cp->get_result();
+                $row_comp = $res_cp ? $res_cp->fetch_assoc() : null;
+            }
+            $stmt_cp->close();
+        }
+    }
+
+    if (!$row_comp) {
         if (!$is_global) {
             http_response_code(403);
             exit('Comprobante no autorizado para su sede.');

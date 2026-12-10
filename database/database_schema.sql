@@ -527,7 +527,82 @@ CREATE TABLE IF NOT EXISTS `waba_ordenes_cobro` (
     `notificacion_enviada` INT NOT NULL DEFAULT 0,
     `aviso_por_vencer_enviado` TINYINT(1) NOT NULL DEFAULT 0,
     `fecha_aviso_por_vencer` DATETIME DEFAULT NULL,
+    `monto_abonado_usd` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `ultimo_pago_id` INT DEFAULT NULL,
     `orden_padre_id` INT DEFAULT NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX `idx_waba_ord_mora` (`id_sede`, `estado`, `fecha_vencimiento`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =============================================================================
+-- OT DESGLOSADA 2/5: GESTIÓN TRANSACCIONAL DE PAGOS GENERADOS, SUBSANACIÓN
+-- TRAZABLE, PAGO CONSOLIDADO MULTI-FACTURA Y EQUIVALENCIA VES-FIRST (TASA BCV)
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS `waba_tasas_bcv` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `fecha_valor` DATE NOT NULL,
+    `tasa_usd_ves` DECIMAL(14,4) NOT NULL DEFAULT 1.0000,
+    `tasa_eur_ves` DECIMAL(14,4) DEFAULT NULL,
+    `fuente` VARCHAR(60) NOT NULL DEFAULT 'BCV_OFICIAL',
+    `es_manual` TINYINT(1) NOT NULL DEFAULT 0,
+    `registrado_por` INT DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `uk_waba_tasa_fecha` (`fecha_valor`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `waba_ordenes_pagos` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `codigo_pago` VARCHAR(50) NOT NULL,
+    `id_sede` INT NOT NULL,
+    `id_orden_principal` INT DEFAULT NULL,
+    `id_pago_origen` INT DEFAULT NULL,
+    `subsanado_por_pago_id` INT DEFAULT NULL,
+    `intento_nro` INT NOT NULL DEFAULT 1,
+    `es_consolidado` TINYINT(1) NOT NULL DEFAULT 0,
+    `cantidad_ordenes` INT NOT NULL DEFAULT 1,
+    `metodo_pago` VARCHAR(80) NOT NULL,
+    `referencia_pago` VARCHAR(120) NOT NULL,
+    `banco_emisor` VARCHAR(120) DEFAULT NULL,
+    `titular_emisor` VARCHAR(180) DEFAULT NULL,
+    `telefono_emisor` VARCHAR(80) DEFAULT NULL,
+    `fecha_pago` DATETIME NOT NULL,
+    `tasa_bcv` DECIMAL(14,4) NOT NULL DEFAULT 1.0000,
+    `fuente_tasa` VARCHAR(60) NOT NULL DEFAULT 'BCV_OFICIAL',
+    `monto_total_usd` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `monto_equivalente_ves` DECIMAL(16,2) NOT NULL DEFAULT 0.00,
+    `monto_declarado_ves` DECIMAL(16,2) DEFAULT NULL,
+    `comprobante_ruta` VARCHAR(500) DEFAULT NULL,
+    `comprobante_mime` VARCHAR(80) DEFAULT NULL,
+    `comprobante_tamano` INT DEFAULT NULL,
+    `notas_reporte` TEXT DEFAULT NULL,
+    `estado` VARCHAR(30) NOT NULL DEFAULT 'REPORTADO',
+    `motivo_observacion` TEXT DEFAULT NULL,
+    `notas_verificacion` TEXT DEFAULT NULL,
+    `reportado_por` INT DEFAULT NULL,
+    `verificado_por` INT DEFAULT NULL,
+    `fecha_verificacion` DATETIME DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `uk_waba_codigo_pago` (`codigo_pago`),
+    INDEX `idx_wop_sede_estado` (`id_sede`, `estado`),
+    INDEX `idx_wop_metodo_ref` (`metodo_pago`, `referencia_pago`),
+    INDEX `idx_wop_fecha` (`fecha_pago`),
+    INDEX `idx_wop_origen` (`id_pago_origen`),
+    INDEX `idx_wop_orden_prin` (`id_orden_principal`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `waba_ordenes_pagos_items` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `id_pago` INT NOT NULL,
+    `id_orden` INT NOT NULL,
+    `codigo_orden` VARCHAR(50) DEFAULT NULL,
+    `monto_orden_usd` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `monto_aplicado_usd` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `tasa_bcv` DECIMAL(14,4) NOT NULL DEFAULT 1.0000,
+    `monto_aplicado_ves` DECIMAL(16,2) NOT NULL DEFAULT 0.00,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_wopi_pago` (`id_pago`),
+    INDEX `idx_wopi_orden` (`id_orden`),
+    CONSTRAINT `fk_wopi_pago` FOREIGN KEY (`id_pago`) REFERENCES `waba_ordenes_pagos`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
