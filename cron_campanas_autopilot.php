@@ -368,7 +368,7 @@ foreach ($campanas_pendientes as $camp) {
     }
     $pausada_fallo_pago_tanda = false;
 
-    // Obtener configuración de flujo diario de la sede
+    // Obtener configuración de flujo diario de la sede (respetando estrictamente el techo Anti-Bloqueo de la sede)
     $lim_sede = 250;
     $cad_ms = 1000;
     $has_explicit_sede_quota = false;
@@ -385,18 +385,35 @@ foreach ($campanas_pendientes as $camp) {
         }
         $stmtQ->close();
     }
+    if (!$has_explicit_sede_quota && $id_sede > 0) {
+        $stmtLimLin = $con->prepare('SELECT limite_solicitudes FROM lineas_whatsapp WHERE id_sede = ? AND estado = \'ACTIVO\' LIMIT 1');
+        if ($stmtLimLin) {
+            $stmtLimLin->bind_param('i', $id_sede);
+            if (@$stmtLimLin->execute()) {
+                $rLimLin = $stmtLimLin->get_result();
+                if ($rLimLin && ($rll = $rLimLin->fetch_assoc()) && intval($rll['limite_solicitudes'] ?? 0) > 0) {
+                    $lim_sede = max(1, intval($rll['limite_solicitudes']));
+                }
+            }
+            $stmtLimLin->close();
+        }
+    }
 
     $cuota_camp = max(1, intval($camp['cuota_diaria_programada'] ?: $lim_sede));
-    if (!$has_explicit_sede_quota && $cuota_camp > $lim_sede) {
-        $lim_sede = $cuota_camp;
-    }
     $tope_hoy = min($lim_sede, $cuota_camp);
 
     // Verificar enviados hoy en la sede y en la campaña
     $env_sede_hoy = 0;
-    $stmtHs = $con->prepare('SELECT COUNT(*) AS c FROM campanas_difusion_destinatarios WHERE id_sede = ? AND estado_envio IN (\'ENVIADO\',\'ENTREGADO\',\'LEIDO\',\'RESPONDIDO\') AND DATE(fecha_envio) = CURDATE()');
+    $stmtHs = $con->prepare(
+        'SELECT COUNT(*) AS c
+         FROM campanas_difusion_destinatarios d
+         LEFT JOIN campanas_difusion c ON c.id = d.id_campana
+         WHERE (d.id_sede = ? OR (d.id_sede = 0 AND c.id_sede = ?))
+           AND d.estado_envio IN (\'ENVIADO\',\'ENTREGADO\',\'LEIDO\',\'RESPONDIDO\')
+           AND DATE(d.fecha_envio) = CURDATE()'
+    );
     if ($stmtHs) {
-        $stmtHs->bind_param('i', $id_sede);
+        $stmtHs->bind_param('ii', $id_sede, $id_sede);
         if (@$stmtHs->execute()) {
             $rHs = $stmtHs->get_result();
             if ($rHs && ($r1 = $rHs->fetch_assoc())) {
@@ -896,14 +913,33 @@ foreach ($campanas_pendientes as $camp) {
             $stmtUpdDestOk = $con->prepare(
                 'UPDATE campanas_difusion_destinatarios
                  SET id_cliente = ?, id_conversacion = ?, telefono = ?, id_mensaje_meta = ?, estado_envio = \'ENVIADO\', costo_usd = ?, fecha_envio = NOW(), error_detalle = NULL
-                 WHERE id = ?'
+                 WHERE id = ? AND id_campana = ? AND (id_mensaje_meta IS NULL OR id_mensaje_meta = \'\')'
             );
             if ($stmtUpdDestOk) {
-                $stmtUpdDestOk->bind_param('iissdi', $id_cliente, $id_conversacion, $telefono_limpio, $wamid_raw, $costo_unit, $id_dest);
+                $stmtUpdDestOk->bind_param('iissdii', $id_cliente, $id_conversacion, $telefono_limpio, $wamid_raw, $costo_unit, $id_dest, $id_campana);
                 @$stmtUpdDestOk->execute();
                 $stmtUpdDestOk->close();
             }
             $enviados_tanda++;
+
+            // Verificar si mientras el cURL estaba en vuelo la campaña fue pausada o anulada
+            $estAfterOkCron = '';
+            $stmtChkAfterOk = $con->prepare('SELECT estado FROM campanas_difusion WHERE id = ? LIMIT 1');
+            if ($stmtChkAfterOk) {
+                $stmtChkAfterOk->bind_param('i', $id_campana);
+                if (@$stmtChkAfterOk->execute()) {
+                    $rAfterOk = $stmtChkAfterOk->get_result();
+                    if ($rAfterOk && ($rwAok = $rAfterOk->fetch_assoc())) {
+                        $estAfterOkCron = strtoupper(trim((string)($rwAok['estado'] ?? '')));
+                    }
+                }
+                $stmtChkAfterOk->close();
+            }
+            if (in_array($estAfterOkCron, ['PAUSADA_MANUAL', 'ANULADA', 'CANCELADA', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA'], true)) {
+                $detenida_en_caliente_estado = $estAfterOkCron;
+                echo " - [FRENO POST-ENVÍO] Campaña #{$id_campana} pasó a {$estAfterOkCron} durante vuelo cURL; wamid real persistido y resto de tanda abortado.\n";
+                break;
+            }
         } else {
             $err_msg = (string)($resp_data['error']['message'] ?? 'Error Meta API');
             starfi_log_exception('campanas', 'Fallo de envío Meta API en cron piloto automático', [
@@ -913,6 +949,43 @@ foreach ($campanas_pendientes as $camp) {
                 'error' => $err_msg
             ]);
 
+            $estado_fallo_cron = ($http_code === 0 && !empty($curl_err)) ? 'PENDIENTE' : 'FALLIDO';
+            $affectedCronErr = 0;
+            $stmtUpdDestErr = $con->prepare(
+                'UPDATE campanas_difusion_destinatarios
+                 SET estado_envio = ?, costo_usd = 0.0000, error_detalle = ?, fecha_envio = NOW()
+                 WHERE id = ? AND id_campana = ? AND estado_envio = \'PROCESANDO\''
+            );
+            if ($stmtUpdDestErr) {
+                $stmtUpdDestErr->bind_param('ssii', $estado_fallo_cron, $err_msg, $id_dest, $id_campana);
+                if (@$stmtUpdDestErr->execute()) {
+                    $affectedCronErr = max(0, intval($stmtUpdDestErr->affected_rows));
+                }
+                $stmtUpdDestErr->close();
+            }
+
+            // Si affected_rows === 0, la fila ya fue pasada a CANCELADO (por anulación) o a PENDIENTE (por pausa manual) durante el vuelo cURL
+            if ($affectedCronErr === 0) {
+                $estCurrErr = '';
+                $stmtCurrErr = $con->prepare('SELECT estado FROM campanas_difusion WHERE id = ? LIMIT 1');
+                if ($stmtCurrErr) {
+                    $stmtCurrErr->bind_param('i', $id_campana);
+                    if (@$stmtCurrErr->execute()) {
+                        $rCe = $stmtCurrErr->get_result();
+                        if ($rCe && ($rwCe = $rCe->fetch_assoc())) {
+                            $estCurrErr = strtoupper(trim((string)($rwCe['estado'] ?? '')));
+                        }
+                    }
+                    $stmtCurrErr->close();
+                }
+                if (in_array($estCurrErr, ['PAUSADA_MANUAL', 'ANULADA', 'CANCELADA', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA'], true)) {
+                    $detenida_en_caliente_estado = $estCurrErr;
+                    echo " - [FRENO POST-CURL] Destinatario #{$id_dest} ya transicionado por {$estCurrErr}; sin sobrescritura y abortando tanda.\n";
+                    break;
+                }
+                continue;
+            }
+
             $stmtNotifErr = $con->prepare(
                 'INSERT INTO notificacion_enviada (template, fecha, hora, telefono_emisor, telefono_receptor, contenido, status)
                  VALUES (?, ?, ?, ?, ?, ?, \'ERROR\')'
@@ -921,13 +994,6 @@ foreach ($campanas_pendientes as $camp) {
                 $stmtNotifErr->bind_param('ssssss', $template_name, $fecha_hoy, $hora_actual, $phone_id, $telefono_limpio, $contenido_log);
                 @$stmtNotifErr->execute();
                 $stmtNotifErr->close();
-            }
-
-            $stmtUpdDestErr = $con->prepare('UPDATE campanas_difusion_destinatarios SET estado_envio = \'FALLIDO\', costo_usd = 0.0000, error_detalle = ?, fecha_envio = NOW() WHERE id = ?');
-            if ($stmtUpdDestErr) {
-                $stmtUpdDestErr->bind_param('si', $err_msg, $id_dest);
-                @$stmtUpdDestErr->execute();
-                $stmtUpdDestErr->close();
             }
 
             // Escudo Financiero Meta (Error 131042): pausar inmediatamente la cola y alertar a MASTER y Sede
@@ -976,7 +1042,10 @@ foreach ($campanas_pendientes as $camp) {
         $nuevo_est = ($pend > 0) ? 'PILOTO_AUTOMATICO' : 'COMPLETADA';
     }
 
-    if (in_array($nuevo_est, ['COMPLETADA', 'ANULADA', 'CANCELADA'], true)) {
+    if (in_array($nuevo_est, ['ANULADA', 'CANCELADA'], true)) {
+        $pend = 0;
+        $stmtFinCamp = $con->prepare('UPDATE campanas_difusion SET estado = ?, pendientes = 0, fecha_fin = COALESCE(fecha_fin, NOW()) WHERE id = ?');
+    } elseif ($nuevo_est === 'COMPLETADA') {
         $stmtFinCamp = $con->prepare('UPDATE campanas_difusion SET estado = ?, fecha_fin = COALESCE(fecha_fin, NOW()) WHERE id = ?');
     } else {
         $stmtFinCamp = $con->prepare('UPDATE campanas_difusion SET estado = ? WHERE id = ?');

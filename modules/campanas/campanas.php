@@ -60,6 +60,16 @@ $puede_ver_manual_campanas = ($es_master_manual || $rol_agente === 'ADMINISTRADO
             background: #FFFFFF;
         }
 
+        .sede-selector-pill:disabled,
+        #selectSedeActiva:disabled {
+            background-color: rgba(255, 255, 255, 0.16) !important;
+            border-color: rgba(255, 255, 255, 0.35) !important;
+            color: #F8FAFC !important;
+            opacity: 1 !important;
+            -webkit-text-fill-color: #F8FAFC;
+            cursor: not-allowed;
+        }
+
         .whatsapp-line-badge {
             background: rgba(16, 185, 129, 0.16);
             border: 1px solid rgba(16, 185, 129, 0.45);
@@ -691,7 +701,7 @@ $puede_ver_manual_campanas = ($es_master_manual || $rol_agente === 'ADMINISTRADO
                                             </span>
                                         </div>
                                         <div class="d-flex gap-2 align-items-center">
-                                            <input type="file" id="campHeaderImagen" class="form-control form-control-sm" accept="image/png,image/jpeg,image/webp" onchange="previsualizarImagenCabecera(this)">
+                                            <input type="file" id="campHeaderImagen" autocomplete="off" class="form-control form-control-sm" accept="image/png,image/jpeg,image/webp" onchange="previsualizarImagenCabecera(this)">
                                             <button type="button" id="btnLimpiarImagenHeader" class="btn btn-sm btn-outline-danger d-none" title="Quitar imagen seleccionada" onclick="limpiarImagenCabecera()">
                                                 <i class="fa-solid fa-trash-can"></i>
                                             </button>

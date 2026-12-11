@@ -107,7 +107,7 @@ class DripRemarketingService {
             return ['ok' => false, 'message' => 'ID de campaña inválido.'];
         }
 
-        $stmtPrev = $con->prepare("SELECT id, id_sede, nombre_campana, drip_activo, drip_horas_espera, drip_accion, drip_template_name, drip_template_language, drip_template_category, drip_params_json FROM campanas_difusion WHERE id = ? LIMIT 1");
+        $stmtPrev = $con->prepare("SELECT id, id_sede, nombre_campana, estado, drip_activo, drip_horas_espera, drip_accion, drip_template_name, drip_template_language, drip_template_category, drip_params_json FROM campanas_difusion WHERE id = ? LIMIT 1");
         if (!$stmtPrev) {
             return ['ok' => false, 'message' => 'Error preparando lectura de campaña.'];
         }
@@ -123,6 +123,10 @@ class DripRemarketingService {
         $campSede = intval($antes['id_sede'] ?? 0);
         if ($idSedeScope !== null && $idSedeScope > 0 && $campSede !== $idSedeScope) {
             return ['ok' => false, 'http_code' => 403, 'message' => 'No posee autorización sobre la sede de esta campaña.'];
+        }
+        $estCampDrip = strtoupper(trim((string)($antes['estado'] ?? '')));
+        if (in_array($estCampDrip, ['ANULADA', 'CANCELADA'], true)) {
+            return ['ok' => false, 'http_code' => 409, 'code' => 'CAMPANA_ANULADA', 'message' => 'No es posible configurar ni activar secuencias Drip en una campaña anulada.'];
         }
 
         $activo = !empty($cfg['drip_activo']) ? 1 : 0;

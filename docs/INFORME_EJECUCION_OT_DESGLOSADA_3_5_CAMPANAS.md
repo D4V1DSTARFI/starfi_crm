@@ -4,7 +4,8 @@
 - **Rama de Trabajo:** `development` (aislamiento estricto; `0` toques a `main`)
 - **Responsable Único:** Ronald
 - **Normativa Aplicada:** `QA-STD-GLOBAL-2.1` (`100% mysqli_prepare`, `SELECT ... FOR UPDATE`, `0` CDNs externos, `0` `alert()` nativo, `0` UTF-8 BOM, cápsula MVC estricta de 4 archivos, cache-busting `@filemtime()`, `registrar_auditoria()`)
-- **Resultado Suite QA en Frío (sin `.env` en disco):** **`162 / 162 CONTROLES APROBADOS` (`EXIT_CODE = 0`, `Zero-Footprint 100%`)**
+- **Remediación Forense Integrada:** `OT-QA-CRM-2026-1211-12` (Expediente `#122`: cierre al `100%` de `QA-BUG-CAMP3-01` .. `QA-BUG-CAMP3-04`)
+- **Resultado Suite QA en Frío (sin `.env` en disco):** **`166 / 166 CONTROLES APROBADOS` (`EXIT_CODE = 0`, `Zero-Footprint 100%`)**
 
 ---
 
@@ -51,6 +52,6 @@
 | Sintaxis PHP (`php -l` sobre los 83 archivos `.php`) | **`83 / 83 OK` (`0` errores)** |
 | Escaneo UTF-8 sin BOM (`EF BB BF` en todos los archivos del repositorio) | **`100% OK` (`0` BOM)** |
 | Cápsula MVC estricta `modules/campanas/` | **`4` archivos exactos** (`campanas.php`, `modals_campanas.php`, `funciones_campanas.js`, `back_campanas.php`) |
-| Suite `modules/pipeline/test_ia/test_sprint2_qa.php` en frío (sin `.env` en disco) | **`162 / 162 PASS` (`0` fallos, `EXIT_CODE = 0`)** |
-| Pruebas específicas OT 3/5 (`[OT3-01]` .. `[OT3-05]`) | **`5 / 5 PASS`** (`FOR UPDATE`, `HTTP 403` cross-sede, freno en caliente, cuota/cadencia, `CANCELADO` `$0.0000`, auditoría y UI `Swal.fire`) |
+| Suite `modules/pipeline/test_ia/test_sprint2_qa.php` en frío (sin `.env` en disco) | **`166 / 166 PASS` (`0` fallos, `EXIT_CODE = 0`)** |
+| Pruebas específicas OT 3/5 + Remediación `#122` (`[OT3-01..05]` + `[CAMP3-01..04]`) | **`9 / 9 PASS`** (`FOR UPDATE`, `HTTP 403` cross-sede, cuota única sin `GREATEST`, blindaje post-cURL, inmutabilidad Drip/`reject`/`delete`, `autocomplete="off"` y botón `403` `#E85B14`) |
 | Auditoría `Zero-Footprint` (`PRE_COUNTS === POST_COUNTS` en base de datos) | **`TRUE` (`100% Zero-Footprint`)** |

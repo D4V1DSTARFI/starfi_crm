@@ -664,7 +664,7 @@ function cambiarPlantillaSeleccionada() {
                             <i class="fa-solid fa-heading text-primary me-1"></i>Variable de Cabecera <code>{{1}}</code> — "${escapeHtml(tpl.header_text)}" *
                         </label>
                     </div>
-                    <input type="text" id="campHeaderTextParam" class="form-control form-control-sm"
+                    <input type="text" id="campHeaderTextParam" autocomplete="off" class="form-control form-control-sm"
                         placeholder="Ej: ${escapeHtml(ejHdr)}"
                         value="${escapeHtml(stateTpl.headerTextVar || '')}"
                         oninput="onInputHeaderTextDinamica(this.value)">
@@ -742,11 +742,11 @@ function renderizarCamposVariablesPlantilla(tpl, stateTpl, varsBody) {
                         <span class="badge bg-success text-white" style="font-size: 0.65rem;">Automático</span>
                     </div>
                 ` : (usarTextarea ? `
-                    <textarea id="campDynamicVar_${numVar}" class="form-control form-control-sm mt-1" rows="2"
+                    <textarea id="campDynamicVar_${numVar}" autocomplete="off" class="form-control form-control-sm mt-1" rows="2"
                         placeholder="${escapeHtml(placeholderTxt)}"
                         oninput="onInputVariableDinamica(${numVar}, this.value)">${escapeHtml(valActual)}</textarea>
                 ` : `
-                    <input type="text" id="campDynamicVar_${numVar}" class="form-control form-control-sm mt-1"
+                    <input type="text" id="campDynamicVar_${numVar}" autocomplete="off" class="form-control form-control-sm mt-1"
                         placeholder="${escapeHtml(placeholderTxt)}"
                         value="${escapeHtml(valActual)}"
                         oninput="onInputVariableDinamica(${numVar}, this.value)">
@@ -1277,8 +1277,8 @@ function recalcularPresupuestoCampana() {
     const inpCuota = document.getElementById('campCuotaDiariaProg');
     let cuotaDiariaProg = inpCuota ? parseInt(inpCuota.value || limSede, 10) : limSede;
     if (isNaN(cuotaDiariaProg) || cuotaDiariaProg < 1) cuotaDiariaProg = 1;
-    if (cuotaDiariaProg > 100000) cuotaDiariaProg = 100000;
-    const dispEfectivoHoy = Math.max(dispHoySede, cuotaDiariaProg);
+    if (cuotaDiariaProg > limSede) cuotaDiariaProg = limSede;
+    const dispEfectivoHoy = Math.min(dispHoySede, cuotaDiariaProg);
 
     const pilotoAuto = document.getElementById('campPilotoAutomatico')?.checked ?? true;
     const horaProgInput = (document.getElementById('campHoraProgramada')?.value || '09:00').trim();
@@ -1829,7 +1829,7 @@ async function aprobarEIniciarCampana(idCampana) {
                 </div>
                 ${imgPathSaved ? `<div class="mb-2 text-center"><img src="../../${escapeHtml(imgPathSaved)}" style="max-height:110px; border-radius:8px; border:1px solid #cbd5e1;"></div>` : ''}
                 <label class="small text-muted d-block mb-1" style="font-size:0.74rem;">${imgPathSaved ? '¿Deseas cambiar el flyer antes de enviar?' : 'Selecciona aquí tu Flyer si no deseas enviar el logo por defecto:'}</label>
-                <input type="file" id="modalApproveHeaderImg" class="form-control form-control-sm" accept="image/png,image/jpeg,image/webp">
+                <input type="file" id="modalApproveHeaderImg" autocomplete="off" class="form-control form-control-sm" accept="image/png,image/jpeg,image/webp">
             </div>
         ` : '';
 
@@ -1869,7 +1869,7 @@ async function aprobarEIniciarCampana(idCampana) {
                             <label class="small fw-bold text-dark d-block mb-1" style="font-size:0.75rem;">
                                 <i class="fa-regular fa-clock text-primary me-1"></i>Hora Diaria:
                             </label>
-                            <input type="time" id="modalApproveHoraProg" class="form-control form-control-sm fw-bold" value="${escapeHtml(horaProgSaved)}">
+                            <input type="time" id="modalApproveHoraProg" autocomplete="off" class="form-control form-control-sm fw-bold" value="${escapeHtml(horaProgSaved)}">
                         </div>
                         <div class="col-7">
                             <label class="small fw-bold text-dark d-block mb-1" style="font-size:0.75rem;">
@@ -1979,7 +1979,9 @@ window.recalcularPreviewModalEditarCampana = function (costoUnit, totalOriginal)
     const lblPreview = document.getElementById('editCampLivePreviewBox');
     if (!inpCuota || !inpTope || !lblPreview) return;
 
-    let cuota = Math.max(1, parseInt(inpCuota.value || 1000, 10));
+    const sedeObj = obtenerSedeActualObj();
+    const limSedeMax = sedeObj ? Math.max(1, parseInt(sedeObj.limite_diario_mensajes || 250, 10)) : 250;
+    let cuota = Math.max(1, Math.min(limSedeMax, parseInt(inpCuota.value || limSedeMax, 10)));
     let tope = Math.max(1, Math.min(totalOriginal, parseInt(inpTope.value || totalOriginal, 10)));
     const pres = parseFloat(inpPres?.value || 0);
     if (pres > 0 && costoUnit > 0) {
@@ -2005,21 +2007,23 @@ window.aplicarAtajoEdicionCampana = function (modo, totalOriginal, costoUnit) {
     const inpTope = document.getElementById('editCampTopeDestinatarios');
     const inpCuotaSede = document.getElementById('editCampCuotaPorSede');
     if (!inpCuota || !inpTope) return;
+    const sedeObj = obtenerSedeActualObj();
+    const limSedeMax = sedeObj ? Math.max(1, parseInt(sedeObj.limite_diario_mensajes || 250, 10)) : 250;
 
     if (modo === '1_DIA_1000') {
-        inpCuota.value = 1000;
-        inpTope.value = Math.min(1000, totalOriginal);
+        inpCuota.value = Math.min(limSedeMax, 1000);
+        inpTope.value = Math.min(limSedeMax, 1000, totalOriginal);
         if (inpCuotaSede) inpCuotaSede.value = '';
     } else if (modo === 'CUOTA_1000_TODOS') {
-        inpCuota.value = 1000;
+        inpCuota.value = Math.min(limSedeMax, 1000);
         inpTope.value = totalOriginal;
         if (inpCuotaSede) inpCuotaSede.value = '';
     } else if (modo === 'CUOTA_2000_TODOS') {
-        inpCuota.value = 2000;
+        inpCuota.value = Math.min(limSedeMax, 2000);
         inpTope.value = totalOriginal;
         if (inpCuotaSede) inpCuotaSede.value = '';
     } else if (modo === 'TODOS_1_DIA') {
-        inpCuota.value = totalOriginal;
+        inpCuota.value = Math.min(limSedeMax, Math.max(1, totalOriginal));
         inpTope.value = totalOriginal;
         if (inpCuotaSede) inpCuotaSede.value = '';
     }
@@ -2033,8 +2037,10 @@ async function abrirModalEditarCampana(idCampana) {
         return;
     }
 
+    const sedeObjEdit = obtenerSedeActualObj();
+    const limSedeActual = sedeObjEdit ? Math.max(1, parseInt(sedeObjEdit.limite_diario_mensajes || 250, 10)) : 250;
     const totalActual = parseInt(camp.total_destinatarios || 0, 10);
-    const cuotaActual = parseInt(camp.cuota_diaria_programada || 250, 10);
+    const cuotaActual = Math.min(limSedeActual, Math.max(1, parseInt(camp.cuota_diaria_programada || limSedeActual, 10)));
     const tandasActual = parseInt(camp.total_tandas || Math.max(1, Math.ceil(totalActual / cuotaActual)), 10);
     const horaActual = (camp.hora_programada || '09:00').substring(0, 5);
     const pilotoActual = parseInt(camp.piloto_automatico ?? 1, 10) === 1;
@@ -2058,26 +2064,20 @@ async function abrirModalEditarCampana(idCampana) {
         bodyHtml: `
             <div class="mb-2">
                 <label class="form-label small fw-bold text-dark mb-1">Nombre de la Campaña</label>
-                <input type="text" id="editCampNombre" class="form-control form-control-sm fw-semibold" value="${escapeHtml(camp.nombre_campana || '')}">
+                <input type="text" id="editCampNombre" autocomplete="off" class="form-control form-control-sm fw-semibold" value="${escapeHtml(camp.nombre_campana || '')}">
             </div>
 
-            <!-- Atajos rápidos para corregir tandas y cantidad -->
+            <!-- Atajos rápidos para corregir tandas y cantidad (respetando techo de la sede) -->
             <div class="p-2 px-2.5 rounded-3 border mb-2" style="background: #FFFBEB; border-color: #FDE68A !important;">
                 <div class="small fw-bold text-dark mb-1" style="font-size: 0.74rem;">
-                    <i class="fa-solid fa-wand-magic-sparkles text-warning me-1"></i>Atajos Rápidos para Corregir Días / Tandas:
+                    <i class="fa-solid fa-wand-magic-sparkles text-warning me-1"></i>Atajos Rápidos de Planificación (Techo Sede: ${limSedeActual} msgs/día):
                 </div>
                 <div class="d-flex flex-wrap gap-1">
                     <button type="button" class="btn btn-sm btn-warning text-dark py-0 px-2 fw-bold" style="font-size:0.71rem;" onclick="aplicarAtajoEdicionCampana('1_DIA_1000', ${totalActual}, ${costoUnit})">
-                        Solo 1,000 msgs en 1 tanda (1 día)
+                        1 sola tanda hoy (hasta ${Math.min(limSedeActual, totalActual)} msgs)
                     </button>
                     <button type="button" class="btn btn-sm btn-outline-dark py-0 px-2 fw-semibold" style="font-size:0.71rem;" onclick="aplicarAtajoEdicionCampana('CUOTA_1000_TODOS', ${totalActual}, ${costoUnit})">
-                        Subir ritmo a 1,000/día (${Math.ceil(totalActual / 1000)} tandas)
-                    </button>
-                    <button type="button" class="btn btn-sm btn-outline-dark py-0 px-2 fw-semibold" style="font-size:0.71rem;" onclick="aplicarAtajoEdicionCampana('CUOTA_2000_TODOS', ${totalActual}, ${costoUnit})">
-                        Subir ritmo a 2,000/día (${Math.ceil(totalActual / 2000)} tandas)
-                    </button>
-                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-semibold" style="font-size:0.71rem;" onclick="aplicarAtajoEdicionCampana('TODOS_1_DIA', ${totalActual}, ${costoUnit})">
-                        Todos (${totalActual}) en 1 tanda
+                        Usar techo de sede (${limSedeActual}/día · ${Math.max(1, Math.ceil(totalActual / limSedeActual))} tandas)
                     </button>
                 </div>
             </div>
@@ -2087,14 +2087,14 @@ async function abrirModalEditarCampana(idCampana) {
                     <label class="form-label small fw-bold text-dark mb-1" style="font-size:0.75rem;">
                         Cuota Diaria (Msgs / Día)
                     </label>
-                    <input type="number" id="editCampCuotaDiaria" class="form-control form-control-sm fw-bold" min="1" max="100000" value="${cuotaActual}" oninput="recalcularPreviewModalEditarCampana(${costoUnit}, ${totalActual})">
-                    <small class="text-muted" style="font-size:0.68rem;">Actualiza también el límite diario de la sede</small>
+                    <input type="number" id="editCampCuotaDiaria" autocomplete="off" class="form-control form-control-sm fw-bold" min="1" max="${limSedeActual}" value="${cuotaActual}" oninput="recalcularPreviewModalEditarCampana(${costoUnit}, ${totalActual})">
+                    <small class="text-muted" style="font-size:0.68rem;">Sujeto al límite Anti-Bloqueo de la sede (${limSedeActual} msgs/día)</small>
                 </div>
                 <div class="col-6">
                     <label class="form-label small fw-bold text-dark mb-1" style="font-size:0.75rem;">
                         Total Contactos a Enviar (Tope)
                     </label>
-                    <input type="number" id="editCampTopeDestinatarios" class="form-control form-control-sm fw-bold" min="1" max="${totalActual}" value="${totalActual}" oninput="recalcularPreviewModalEditarCampana(${costoUnit}, ${totalActual})">
+                    <input type="number" id="editCampTopeDestinatarios" autocomplete="off" class="form-control form-control-sm fw-bold" min="1" max="${totalActual}" value="${totalActual}" oninput="recalcularPreviewModalEditarCampana(${costoUnit}, ${totalActual})">
                     <small class="text-muted" style="font-size:0.68rem;">De ${totalActual} encolados actualmente</small>
                 </div>
             </div>
@@ -2102,15 +2102,15 @@ async function abrirModalEditarCampana(idCampana) {
             <div class="row g-2 mb-2">
                 <div class="col-4">
                     <label class="form-label small fw-bold text-dark mb-1" style="font-size:0.74rem;">Hora Diaria</label>
-                    <input type="time" id="editCampHoraProg" class="form-control form-control-sm fw-bold" value="${escapeHtml(horaActual)}">
+                    <input type="time" id="editCampHoraProg" autocomplete="off" class="form-control form-control-sm fw-bold" value="${escapeHtml(horaActual)}">
                 </div>
                 <div class="col-4">
                     <label class="form-label small fw-bold text-dark mb-1" style="font-size:0.74rem;">Presupuesto Máx ($)</label>
-                    <input type="number" step="0.50" min="0" id="editCampPresupuestoMax" class="form-control form-control-sm" placeholder="Sin límite" value="${presMaxActual > 0 ? presMaxActual : ''}" oninput="recalcularPreviewModalEditarCampana(${costoUnit}, ${totalActual})">
+                    <input type="number" step="0.50" min="0" id="editCampPresupuestoMax" autocomplete="off" class="form-control form-control-sm" placeholder="Sin límite" value="${presMaxActual > 0 ? presMaxActual : ''}" oninput="recalcularPreviewModalEditarCampana(${costoUnit}, ${totalActual})">
                 </div>
                 <div class="col-4">
                     <label class="form-label small fw-bold text-dark mb-1" style="font-size:0.74rem;">Recortar por Sede</label>
-                    <input type="number" min="0" id="editCampCuotaPorSede" class="form-control form-control-sm" placeholder="Ej: 100/sede">
+                    <input type="number" min="0" id="editCampCuotaPorSede" autocomplete="off" class="form-control form-control-sm" placeholder="Ej: 100/sede">
                 </div>
             </div>
 
@@ -2135,16 +2135,16 @@ async function abrirModalEditarCampana(idCampana) {
                         <div class="accordion-body p-2.5 bg-light">
                             <div class="mb-2">
                                 <label class="form-label small fw-bold mb-1" style="font-size:0.73rem;">Cuerpo Principal / Variable {{2}}</label>
-                                <textarea id="editCampParamCuerpo" class="form-control form-control-sm" rows="2">${escapeHtml(paramCuerpo)}</textarea>
+                                <textarea id="editCampParamCuerpo" autocomplete="off" class="form-control form-control-sm" rows="2">${escapeHtml(paramCuerpo)}</textarea>
                             </div>
                             <div class="mb-2">
                                 <label class="form-label small fw-bold mb-1" style="font-size:0.73rem;">Cierre / Eslogan / Variable {{3}}</label>
-                                <input type="text" id="editCampParamEslogan" class="form-control form-control-sm" value="${escapeHtml(paramEslogan)}">
+                                <input type="text" id="editCampParamEslogan" autocomplete="off" class="form-control form-control-sm" value="${escapeHtml(paramEslogan)}">
                             </div>
                             ${campHeaderFmt === 'IMAGE' ? `
                             <div>
                                 <label class="form-label small fw-bold mb-1" style="font-size:0.73rem;">Reemplazar Imagen / Flyer (${imgPathSaved ? 'Flyer Propio activo' : 'Logo por defecto'})</label>
-                                <input type="file" id="editCampHeaderImg" class="form-control form-control-sm" accept="image/png,image/jpeg,image/webp">
+                                <input type="file" id="editCampHeaderImg" autocomplete="off" class="form-control form-control-sm" accept="image/png,image/jpeg,image/webp">
                             </div>` : ''}
                         </div>
                     </div>
@@ -3018,11 +3018,16 @@ function renderizarTablaCampanas() {
             ? `<span class="badge bg-danger-subtle text-danger border border-danger-subtle ms-1" style="font-size:0.62rem;" title="${fal} mensaje(s) fallido(s)">${fal} falló</span>`
             : '';
 
-        const dripOn = parseInt(c.drip_activo || 0, 10) === 1;
+        const dripOn = !esAnulada && !esCancelada && parseInt(c.drip_activo || 0, 10) === 1;
         const dripHrs = parseInt(c.drip_horas_espera || 24, 10);
         const dripProc = parseInt(c.drip_procesados || 0, 10);
         const badgeDripCamp = dripOn
             ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size:0.62rem;" title="Secuencia Drip Activa (${dripHrs}h tras lectura · ${dripProc} procesados)"><i class="fa-solid fa-arrows-spin me-1"></i>Drip ${dripHrs}h${dripProc > 0 ? ` (${dripProc})` : ''}</span>`
+            : '';
+        const btnDripHtml = (!esAnulada && !esCancelada)
+            ? `<button type="button" class="btn ${dripOn ? 'btn-outline-info' : 'btn-outline-secondary'} camp-action-icon-btn" data-tooltip="Secuencia Drip Remarketing (${dripOn ? `Activa ${dripHrs}h` : 'Configurar'})" aria-label="Configurar Drip Remarketing" onclick="abrirModalDripCampana(${c.id})">
+                   <i class="fa-solid fa-arrows-spin"></i>
+               </button>`
             : '';
 
         html += `
@@ -3053,9 +3058,7 @@ function renderizarTablaCampanas() {
                 <td class="text-end pe-3" style="white-space: nowrap;">
                     <div class="d-inline-flex align-items-center justify-content-end gap-1">
                         ${botonesAccion}
-                        <button type="button" class="btn ${dripOn ? 'btn-outline-info' : 'btn-outline-secondary'} camp-action-icon-btn" data-tooltip="Secuencia Drip Remarketing (${dripOn ? `Activa ${dripHrs}h` : 'Configurar'})" aria-label="Configurar Drip Remarketing" onclick="abrirModalDripCampana(${c.id})">
-                            <i class="fa-solid fa-arrows-spin"></i>
-                        </button>
+                        ${btnDripHtml}
                         <button type="button" class="btn btn-outline-primary camp-action-icon-btn" data-tooltip="Embudo de Conversión & Auditoría" aria-label="Embudo de Conversión y Auditoría" onclick="verDetalleDestinatariosCampana(${c.id})">
                             <i class="fa-solid fa-chart-simple"></i>
                         </button>
@@ -3865,6 +3868,10 @@ async function ejecutarClonacionPlantillaMeta() {
 function abrirModalDripCampana(idCampana) {
     const camp = ECO_STATE.campanas.find(c => parseInt(c.id, 10) === parseInt(idCampana, 10));
     if (!camp) return;
+    if (['ANULADA', 'CANCELADA'].includes(String(camp.estado || '').toUpperCase())) {
+        mostrarToastStarfi('No es posible configurar secuencias Drip en una campaña anulada.', 'warning');
+        return;
+    }
     sincronizarSelectoresPlantillasDrip();
 
     document.getElementById('mdlDripCampanaId').value = camp.id;

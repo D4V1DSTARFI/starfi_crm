@@ -2589,6 +2589,129 @@ if ($con) {
                 strpos($campModSrcOt3, "filtrarTablaDestinatariosModal('CANCELADO'") !== false &&
                 count($audActionsOt3) === 3
             );
+
+            // =====================================================================
+            // BLOQUE OT-QA-CRM-2026-1211-12 (Expediente #122): Remediación CAMP3-01 .. CAMP3-04
+            // =====================================================================
+            echo "\n[OT CAMP3] Verificando fuente única de cuota diaria, blindaje post-cURL In-Flight Overwrite, inmutabilidad Drip/reject/delete y autocomplete/403 UI...\n";
+
+            // [CAMP3-01] (T1 - S0): Agotar cupo diario de Sede 9956 (3/3 enviados hoy) y verificar que una campaña con cuota_diaria_programada = 10
+            // mantiene disponibles_hoy = 0 en todos los puntos y jamás infla campanas_cuotas_sede.limite_diario_mensajes.
+            $con->query("INSERT INTO campanas_difusion (id_sede, id_usuario, `$nameColCamp`, `$tplColCamp`, categoria_meta, costo_unitario_usd, cuota_diaria_programada, piloto_automatico, aprobado_por, fecha_aprobacion, total_destinatarios, pendientes, enviados, estado) VALUES (9956, 1, 'QA Campaña Cuota Techo OT3', 'starfi_difusion_directa', 'MARKETING', 0.0850, 10, 1, 1, NOW(), 5, 3, 2, 'PAUSADA_MANUAL')");
+            $idCampQuotaOt3 = (int)$con->insert_id;
+            $con->query("INSERT INTO campanas_difusion_destinatarios (id_campana, id_sede, nombre, telefono, numero_tanda, id_mensaje_meta, estado_envio, costo_usd, fecha_envio) VALUES ($idCampQuotaOt3, 9956, 'Sent Hoy 2', '584149956101', 1, 'wamid.QA_CAMP3_S2', 'ENVIADO', 0.0850, NOW()), ($idCampQuotaOt3, 9956, 'Sent Hoy 3', '584149956102', 1, 'wamid.QA_CAMP3_S3', 'ENVIADO', 0.0850, NOW())");
+            $con->query("INSERT INTO campanas_difusion_destinatarios (id_campana, id_sede, nombre, telefono, numero_tanda, estado_envio) VALUES ($idCampQuotaOt3, 9956, 'Pend Hoy 4', '584149956103', 1, 'PENDIENTE'), ($idCampQuotaOt3, 9956, 'Pend Hoy 5', '584149956104', 1, 'PENDIENTE'), ($idCampQuotaOt3, 9956, 'Pend Hoy 6', '584149956105', 1, 'PENDIENTE')");
+
+            $resumeFullQuota = starfi_resume_paused_campaign_tx($con, $idCampQuotaOt3, 1, true, 9956);
+            $quotaUnifiedChk = starfi_compute_sede_and_campaign_daily_quota($con, 9956, $idCampQuotaOt3, 10);
+            $limSedeDbRow    = $con->query("SELECT limite_diario_mensajes FROM campanas_cuotas_sede WHERE id_sede = 9956")->fetch_assoc();
+
+            qa_check("[CAMP3-01] Fuente única starfi_compute_sede_and_campaign_daily_quota() respeta techo de sede (3/3 agotados -> disponibles_hoy=0 aunque cuota_campana=10) y erradica GREATEST sobre campanas_cuotas_sede",
+                ($resumeFullQuota['status'] ?? '') === 'success' &&
+                intval($resumeFullQuota['disponibles_hoy'] ?? -1) === 0 &&
+                count($resumeFullQuota['cola_envio'] ?? ['x']) === 0 &&
+                intval($quotaUnifiedChk['limite_diario_sede'] ?? 0) === 3 &&
+                intval($quotaUnifiedChk['enviados_hoy_sede'] ?? 0) === 3 &&
+                intval($quotaUnifiedChk['disponibles_hoy'] ?? -1) === 0 &&
+                intval($limSedeDbRow['limite_diario_mensajes'] ?? 0) === 3 &&
+                stripos($backCampSrcOt3, 'GREATEST(limite_diario_mensajes') === false &&
+                strpos($backCampSrcOt3, '$limite_diario_sede = $cuota_campana') === false &&
+                strpos($backCampSrcOt3, '$lim_sede = $cuota_c') === false &&
+                strpos($cronSrcOt3, '$lim_sede = $cuota_camp') === false &&
+                substr_count($backCampSrcOt3, 'starfi_compute_sede_and_campaign_daily_quota(') >= 9
+            );
+
+            // [CAMP3-02] (T2 - S0): Blindaje contra In-Flight Overwrite post-cURL cuando la fila ya pasó a CANCELADO (por ANULADA) o cuando el cURL sí obtuvo wamid HTTP 2xx
+            $inflightFailRes = starfi_finalize_inflight_recipient_failure($con, $idCampOt3, $firstPendIdOt3, 'PENDIENTE', 'cURL error 28: Timeout simulado post-anulación');
+            $rowFirstPendAfterFail = $con->query("SELECT estado_envio, error_detalle, costo_usd FROM campanas_difusion_destinatarios WHERE id = $firstPendIdOt3")->fetch_assoc();
+            $rowCampAfterFail      = $con->query("SELECT estado, pendientes, cancelados FROM campanas_difusion WHERE id = $idCampOt3")->fetch_assoc();
+
+            // Simular un segundo worker cuyo cURL en vuelo sí recibió HTTP 200 + wamid real justo cuando la campaña ya estaba ANULADA
+            $con->query("INSERT INTO campanas_difusion_destinatarios (id_campana, id_sede, nombre, telefono, numero_tanda, id_mensaje_meta, estado_envio, costo_usd, fecha_envio) VALUES ($idCampOt3, 9956, 'Dest InFlight HTTP 200', '584149956099', 1, NULL, 'CANCELADO', 0.0000, NOW())");
+            $idDestInflight200 = (int)$con->insert_id;
+            $inflightOkRes = starfi_finalize_inflight_recipient_success($con, $idCampOt3, $idDestInflight200, 0, 0, '584149956099', 'wamid.QA_CAMP3_REAL_200', 0.0850);
+            $rowCampAfter200 = $con->query("SELECT estado, pendientes, enviados, costo_real_usd FROM campanas_difusion WHERE id = $idCampOt3")->fetch_assoc();
+
+            qa_check("[CAMP3-02] Blindaje post-cURL impide sobrescribir destinatarios CANCELADO/PENDIENTE (pendientes=0 intacto en ANULADA) y persiste wamid HTTP 2xx real sin revivir campaña ANULADA",
+                ($inflightFailRes['updated'] ?? true) === false &&
+                ($inflightFailRes['hot_interrupted'] ?? false) === true &&
+                (($inflightFailRes['hot_response']['code'] ?? '') === 'CAMPANA_ANULADA') &&
+                ($rowFirstPendAfterFail['estado_envio'] ?? '') === 'CANCELADO' &&
+                strpos((string)($rowFirstPendAfterFail['error_detalle'] ?? ''), 'Anulada manualmente:') === 0 &&
+                ($rowCampAfterFail['estado'] ?? '') === 'ANULADA' &&
+                intval($rowCampAfterFail['pendientes'] ?? -1) === 0 &&
+                intval($rowCampAfterFail['cancelados'] ?? 0) === 5 &&
+                ($inflightOkRes['updated'] ?? false) === true &&
+                ($rowCampAfter200['estado'] ?? '') === 'ANULADA' &&
+                intval($rowCampAfter200['pendientes'] ?? -1) === 0 &&
+                intval($rowCampAfter200['enviados'] ?? 0) === 2 &&
+                abs(floatval($rowCampAfter200['costo_real_usd'] ?? 0) - 0.1700) < 0.0001 &&
+                (bool)preg_match("/AND\s+estado_envio\s*=\s*\\\\?'PROCESANDO\\\\?'/", $cronSrcOt3) &&
+                preg_match_all("/AND\s+estado\s+NOT\s+IN\s*\(\\\\?'PAUSADA_MANUAL\\\\?',\s*\\\\?'ANULADA\\\\?',\s*\\\\?'CANCELADA\\\\?'\)/", $backCampSrcOt3) >= 2
+            );
+
+            // [CAMP3-03] (T3 - S1): Bloqueo Drip en ANULADA (409 + UI sin botón Drip), reject_campaign restringido a PENDIENTE_APROBACION con FOR UPDATE y delete_campaign bloqueado si hay historial enviado
+            $dripOnAnulada = DripRemarketingService::saveCampaignDripRule($con, $idCampOt3, [
+                'drip_activo'       => 1,
+                'drip_horas_espera' => 24,
+                'drip_accion'       => 'ASIGNAR_ASESOR',
+            ], 1);
+            $rejectActiveBlocked = starfi_reject_pending_campaign_tx($con, $idCampQuotaOt3, 1, true, 9956);
+            $deleteAnuladaBlocked = starfi_delete_campaign_tx($con, $idCampOt3, 1, true, 9956);
+            $deleteWithSentBlocked = starfi_delete_campaign_tx($con, $idCampQuotaOt3, 1, true, 9956);
+            $quotaAfterDeleteAttempts = starfi_compute_sede_and_campaign_daily_quota($con, 9956, 0);
+
+            // Verificar flujo válido sobre campañas puras en PENDIENTE_APROBACION (1 para reject_campaign -> CANCELADO $0.0000 y 1 para delete_campaign)
+            $con->query("INSERT INTO campanas_difusion (id_sede, id_usuario, `$nameColCamp`, `$tplColCamp`, categoria_meta, costo_unitario_usd, total_destinatarios, pendientes, estado) VALUES (9956, 1, 'QA Draft Para Reject', 'starfi_difusion_directa', 'MARKETING', 0.0850, 2, 2, 'PENDIENTE_APROBACION')");
+            $idDraftReject = (int)$con->insert_id;
+            $con->query("INSERT INTO campanas_difusion_destinatarios (id_campana, id_sede, nombre, telefono, estado_envio) VALUES ($idDraftReject, 9956, 'Draft R1', '584149956201', 'PENDIENTE'), ($idDraftReject, 9956, 'Draft R2', '584149956202', 'PENDIENTE')");
+            $resValidReject = starfi_reject_pending_campaign_tx($con, $idDraftReject, 1, true, 9956);
+            $cntCancDraftReject = intval(($con->query("SELECT COUNT(*) AS c FROM campanas_difusion_destinatarios WHERE id_campana = $idDraftReject AND estado_envio = 'CANCELADO'")->fetch_assoc()['c']) ?? 0);
+
+            $con->query("INSERT INTO campanas_difusion (id_sede, id_usuario, `$nameColCamp`, `$tplColCamp`, categoria_meta, costo_unitario_usd, total_destinatarios, pendientes, estado) VALUES (9956, 1, 'QA Draft Para Delete', 'starfi_difusion_directa', 'MARKETING', 0.0850, 1, 1, 'PENDIENTE_APROBACION')");
+            $idDraftDelete = (int)$con->insert_id;
+            $con->query("INSERT INTO campanas_difusion_destinatarios (id_campana, id_sede, nombre, telefono, estado_envio) VALUES ($idDraftDelete, 9956, 'Draft D1', '584149956203', 'PENDIENTE')");
+            $resValidDelete = starfi_delete_campaign_tx($con, $idDraftDelete, 1, true, 9956);
+
+            qa_check("[CAMP3-03] Drip rechaza campañas ANULADA (HTTP 409 + botón oculto en UI), reject_campaign exige PENDIENTE_APROBACION pasando cola a CANCELADO y delete_campaign protege envíos reales y cuota diaria",
+                ($dripOnAnulada['ok'] ?? true) === false &&
+                intval($dripOnAnulada['http_code'] ?? 0) === 409 &&
+                ($dripOnAnulada['code'] ?? '') === 'CAMPANA_ANULADA' &&
+                strpos($campJsSrcOt3, 'const btnDripHtml = (!esAnulada && !esCancelada)') !== false &&
+                ($rejectActiveBlocked['status'] ?? '') === 'error' &&
+                intval($rejectActiveBlocked['http_code'] ?? 0) === 409 &&
+                ($rejectActiveBlocked['code'] ?? '') === 'ESTADO_NO_RECHAZABLE' &&
+                ($deleteAnuladaBlocked['status'] ?? '') === 'error' &&
+                intval($deleteAnuladaBlocked['http_code'] ?? 0) === 409 &&
+                ($deleteAnuladaBlocked['code'] ?? '') === 'CAMPANA_CON_HISTORIAL_INMUTABLE' &&
+                ($deleteWithSentBlocked['status'] ?? '') === 'error' &&
+                intval($deleteWithSentBlocked['http_code'] ?? 0) === 409 &&
+                intval($quotaAfterDeleteAttempts['enviados_hoy_sede'] ?? 0) === 4 &&
+                ($resValidReject['status'] ?? '') === 'success' &&
+                $cntCancDraftReject === 2 &&
+                ($resValidDelete['status'] ?? '') === 'success'
+            );
+
+            // [CAMP3-04] (T4 - S2): autocomplete="off" en los 8 controles de abrirModalEditarCampana(), botón HTTP 403 corporativo #E85B14 en core/auth.php y contraste #selectSedeActiva:disabled
+            $editIdsRequired = [
+                'editCampNombre', 'editCampCuotaDiaria', 'editCampTopeDestinatarios', 'editCampHoraProg',
+                'editCampPresupuestoMax', 'editCampCuotaPorSede', 'editCampParamCuerpo', 'editCampParamEslogan'
+            ];
+            $allEditAutoOff = true;
+            foreach ($editIdsRequired as $eidReq) {
+                if (!preg_match('/<(input|textarea)\b[^>]*\bid="' . preg_quote($eidReq, '/') . '"[^>]*\bautocomplete="off"[^>]*>/i', $campJsSrcOt3)
+                    && !preg_match('/<(input|textarea)\b[^>]*\bautocomplete="off"[^>]*\bid="' . preg_quote($eidReq, '/') . '"[^>]*>/i', $campJsSrcOt3)) {
+                    $allEditAutoOff = false;
+                }
+            }
+            $authSrcCamp3 = (string)file_get_contents($root . '/core/auth.php');
+
+            qa_check("[CAMP3-04] Los 8 inputs/textarea de abrirModalEditarCampana() incluyen autocomplete=\"off\", core/auth.php usa var(--starfi-primary, #E85B14) en HTTP 403 y campanas.php estiliza #selectSedeActiva:disabled",
+                $allEditAutoOff === true &&
+                strpos($authSrcCamp3, 'var(--primary)') === false &&
+                strpos($authSrcCamp3, 'var(--starfi-primary, #E85B14)') !== false &&
+                strpos($campViewSrcOt3, '#selectSedeActiva:disabled') !== false
+            );
         } finally {
             if (is_file($tmpFakeMimeFile)) {
                 @unlink($tmpFakeMimeFile);
