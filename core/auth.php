@@ -6,7 +6,7 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/crm_sprint2_helper.php';
 
 // Iniciar sesión segura si no existe
-if (session_status() === PHP_SESSION_NONE) {
+if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
     session_start();
 }
 
@@ -201,15 +201,15 @@ function getAgenteInfo() {
  * @param string $modulo Nombre identificador del módulo.
  * @return bool
  */
-function hasPermission($modulo) {
-    if (session_status() === PHP_SESSION_NONE) {
+function hasPermission($modulo, $conOverride = null) {
+    if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
         session_start();
     }
     if (!isset($_SESSION['agente_id'])) {
         return false;
     }
     
-    $con = getDbConnection('core');
+    $con = ($conOverride instanceof mysqli) ? $conOverride : getDbConnection('core');
     if (!$con) {
         return false;
     }
@@ -247,7 +247,7 @@ function hasPermission($modulo) {
             }
             
             $rol_id = intval($row['rol']);
-            if ($modulo === 'manuales' && function_exists('starfi_ensure_sprint2_schema')) {
+            if (($modulo === 'manuales' || $modulo === 'waba_ordenes') && function_exists('starfi_ensure_sprint2_schema')) {
                 starfi_ensure_sprint2_schema($con);
             }
             
@@ -265,14 +265,14 @@ function hasPermission($modulo) {
             }
 
             if ($modulo === 'campanas') {
-                return hasPermission('directorio');
+                return hasPermission('directorio', $con);
             }
 
             if ($modulo === 'pipeline') {
-                return hasPermission('bandeja');
+                return hasPermission('bandeja', $con);
             }
 
-            if ($modulo === 'manuales') {
+            if ($modulo === 'manuales' || $modulo === 'waba_ordenes') {
                 $rname_man = strtoupper(trim((string)($row['rol_nombre'] ?? '')));
                 return ($rname_man === 'ADMINISTRADOR' || $rname_man === 'ADMIN');
             }
@@ -363,10 +363,12 @@ function starfi_local_avatar_data_uri($name, $bg = '#37414A', $fg = '#FFFFFF') {
  */
 function renderSidebar($active = '') {
     global $nombre_agente;
+    $agente_sb = getAgenteInfo();
     if (!isset($nombre_agente) || empty($nombre_agente)) {
-        $agente = getAgenteInfo();
-        $nombre_agente = $agente['nombre_completo'] ?? 'Usuario';
+        $nombre_agente = $agente_sb['nombre_completo'] ?? 'Usuario';
     }
+    $es_master_sb = (intval($agente_sb['id'] ?? 0) === 1 || strtoupper(trim((string)($agente_sb['rol'] ?? ''))) === 'MASTER');
+    $waba_ordenes_label = $es_master_sb ? 'Órdenes WABA' : 'Mis Facturas WABA';
     
     $items = [
         'dashboard_main' => ['link' => '../../index.php', 'icon' => 'fa-solid fa-house', 'label' => 'Volver al Dashboard'],
@@ -380,7 +382,7 @@ function renderSidebar($active = '') {
         'gestion_roles' => ['link' => '../gestion_roles/gestion_roles.php', 'icon' => 'fa-solid fa-user-shield', 'label' => 'Roles y Permisos'],
         'dashboard' => ['link' => '../dashboard/dashboard.php', 'icon' => 'fa-solid fa-chart-line', 'label' => 'Métricas y KPIs'],
         'whatsapp_analytics' => ['link' => '../whatsapp_analytics/whatsapp_analytics.php', 'icon' => 'fa-brands fa-whatsapp', 'label' => 'Facturación WABA'],
-        'waba_ordenes' => ['link' => '../waba_ordenes/waba_ordenes.php', 'icon' => 'fa-solid fa-file-invoice-dollar', 'label' => 'Órdenes WABA'],
+        'waba_ordenes' => ['link' => '../waba_ordenes/waba_ordenes.php', 'icon' => 'fa-solid fa-file-invoice-dollar', 'label' => $waba_ordenes_label],
         'buzon_correos' => ['link' => '../buzon_correos/buzon_correos.php', 'icon' => 'fa-solid fa-envelope-open-text', 'label' => 'Buzón SMTP'],
         'gestor_bots' => ['link' => '../gestor_bots/gestor_bots.php', 'icon' => 'fa-solid fa-robot', 'label' => 'Gestor de Bots'],
         'configuracion' => ['link' => '../configuracion/configuracion.php', 'icon' => 'fa-solid fa-gear', 'label' => 'Configuración']

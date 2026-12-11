@@ -494,6 +494,9 @@ function ensureWabaBillingSchema($con) {
     }
 
     $dbHash = function_exists('starfi_db_schema_hash') ? starfi_db_schema_hash($con) : 'default';
+    if (function_exists('starfi_ensure_sprint2_schema')) {
+        starfi_ensure_sprint2_schema($con);
+    }
     $flag = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_waba_schema_v6_' . $dbHash . '.flag';
     if (@file_exists($flag) && (time() - @filemtime($flag)) < 86400) {
         $colsChk    = starfi_waba_table_columns($con, 'waba_ordenes_cobro');
@@ -878,6 +881,35 @@ function starfi_normalize_waba_order_row(array $row, ?mysqli $con = null, ?array
 
     if (!isset($row['mensajes_totales']) && isset($row['total_mensajes'])) {
         $row['mensajes_totales'] = intval($row['total_mensajes']);
+    }
+    $oidForMsg = intval($row['id'] ?? 0);
+    $msgTotBase = intval($row['mensajes_totales'] ?? 0);
+    if ($oidForMsg > 0 && ($con instanceof mysqli)) {
+        $stMsgDet = @$con->prepare(
+            "SELECT COALESCE(SUM(volumen), 0) AS sum_vol,
+                    COALESCE(SUM(mensajes_gratuitos), 0) AS sum_gra,
+                    COALESCE(SUM(mensajes_pagados), 0) AS sum_pag
+             FROM waba_ordenes_detalles
+             WHERE id_orden = ?
+               AND UPPER(TRIM(COALESCE(categoria, ''))) != 'ADMIN'"
+        );
+        if ($stMsgDet) {
+            $stMsgDet->bind_param("i", $oidForMsg);
+            if (@$stMsgDet->execute()) {
+                $rMd = $stMsgDet->get_result();
+                if ($rMd && ($md = $rMd->fetch_assoc())) {
+                    $detVol     = intval($md['sum_vol'] ?? 0);
+                    $detGra     = intval($md['sum_gra'] ?? 0);
+                    $detPag     = intval($md['sum_pag'] ?? 0);
+                    $detPagNorm = ($detPag > 0) ? $detPag : max(0, $msgTotBase - $detGra);
+                    $detComb    = max($detVol, $detGra + $detPagNorm);
+                    $row['mensajes_totales']     = max($msgTotBase, $detComb);
+                    $row['mensajes_gratuitos']   = $detGra;
+                    $row['mensajes_facturables'] = $detPagNorm;
+                }
+            }
+            $stMsgDet->close();
+        }
     }
     if (!isset($row['costo_meta']) && isset($row['costo_meta_usd'])) {
         $row['costo_meta'] = floatval($row['costo_meta_usd']);
@@ -3909,6 +3941,9 @@ function starfi_build_waba_order_details_payload(
     $items_response = [];
     $is_first = true;
     $sumSubtotals = 0.0;
+    $totVolDet  = 0;
+    $totGratDet = 0;
+    $totPagDet  = 0;
     foreach ($raw_rows as $r) {
         $c_base = floatval($r['_costo_base_norm']);
         $vol    = intval($r['volumen']);
@@ -3917,6 +3952,9 @@ function starfi_build_waba_order_details_payload(
         if ($pag <= 0 && $vol > 0 && $grat === 0) {
             $pag = $vol;
         }
+        $totVolDet  += $vol;
+        $totGratDet += $grat;
+        $totPagDet  += $pag;
 
         $subtotal_final = $c_base * $factor;
         if ($costo_meta_sum == 0 && $is_first) {
@@ -3945,14 +3983,34 @@ function starfi_build_waba_order_details_payload(
         $items_response[] = $item;
     }
 
+    // [QA-BUG-WABA4-01] Reconciliar diferencia de centavos únicamente sobre el último renglón facturable (subtotal_final > 0),
+    // protegiendo al 100% las filas gratuitas de ventana 24h (mensajes_pagados == 0 && subtotal_final == 0.00).
     if (!empty($items_response) && $monto_total_orden > 0) {
         $diffCent = round($monto_total_orden - $sumSubtotals, 2);
         if (abs($diffCent) >= 0.01 && abs($diffCent) <= 0.05) {
-            $lastIdx = count($items_response) - 1;
-            $adjSub = round(max(0.0, floatval($items_response[$lastIdx]['subtotal_final']) + $diffCent), 2);
-            $divLast = max(1, intval($items_response[$lastIdx]['mensajes_pagados']) > 0 ? intval($items_response[$lastIdx]['mensajes_pagados']) : intval($items_response[$lastIdx]['volumen']));
-            $items_response[$lastIdx]['subtotal_final'] = $adjSub;
-            $items_response[$lastIdx]['precio_unitario_final'] = round($adjSub / $divLast, 4);
+            $targetIdx = -1;
+            for ($idx = count($items_response) - 1; $idx >= 0; $idx--) {
+                if (floatval($items_response[$idx]['subtotal_final']) > 0 && (floatval($items_response[$idx]['subtotal_final']) + $diffCent) >= 0.0) {
+                    $targetIdx = $idx;
+                    break;
+                }
+            }
+            if ($targetIdx < 0) {
+                for ($idx = count($items_response) - 1; $idx >= 0; $idx--) {
+                    if (intval($items_response[$idx]['mensajes_pagados']) > 0 && (floatval($items_response[$idx]['subtotal_final']) + $diffCent) >= 0.0) {
+                        $targetIdx = $idx;
+                        break;
+                    }
+                }
+            }
+            if ($targetIdx >= 0) {
+                $adjSub    = round(floatval($items_response[$targetIdx]['subtotal_final']) + $diffCent, 2);
+                $pagTarget = intval($items_response[$targetIdx]['mensajes_pagados']);
+                $volTarget = intval($items_response[$targetIdx]['volumen']);
+                $divLast   = max(1, $pagTarget > 0 ? $pagTarget : $volTarget);
+                $items_response[$targetIdx]['subtotal_final']        = $adjSub;
+                $items_response[$targetIdx]['precio_unitario_final'] = round($adjSub / $divLast, 4);
+            }
         }
     }
 
@@ -3974,14 +4032,23 @@ function starfi_build_waba_order_details_payload(
         $items_response[] = $item;
     }
 
+    $msgTotOrdRaw  = intval($orden['mensajes_totales'] ?? 0);
+    $totPagDetNorm = ($totPagDet > 0) ? $totPagDet : max(0, $msgTotOrdRaw - $totGratDet);
+    $totCombDet    = max($totVolDet, $totGratDet + $totPagDetNorm);
+    $msgTotOrdNorm = max($msgTotOrdRaw, $totCombDet);
+
     $summary = [
-        'id_orden'          => $id_orden,
-        'codigo_orden'      => $orden['codigo_orden'] ?? null,
-        'nombre_sede'       => $orden['nombre_sede'],
-        'estado'            => $orden['estado'],
-        'fecha_desde'       => $orden['fecha_desde'] ?? null,
-        'fecha_hasta'       => $orden['fecha_hasta'] ?? null,
-        'fecha_vencimiento' => $orden['fecha_vencimiento'] ?? null,
+        'id_orden'             => $id_orden,
+        'codigo_orden'         => $orden['codigo_orden'] ?? null,
+        'nombre_sede'          => $orden['nombre_sede'],
+        'estado'               => $orden['estado'],
+        'fecha_desde'          => $orden['fecha_desde'] ?? null,
+        'fecha_hasta'          => $orden['fecha_hasta'] ?? null,
+        'fecha_vencimiento'    => $orden['fecha_vencimiento'] ?? null,
+        'mensajes_totales'     => $msgTotOrdNorm,
+        'mensajes_entregados'  => ($totCombDet > 0 ? $totCombDet : $msgTotOrdNorm),
+        'mensajes_gratuitos'   => $totGratDet,
+        'mensajes_facturables' => $totPagDetNorm,
         'monto_total'       => $monto_total_orden,
         'monto_abonado_usd' => floatval($orden['monto_abonado_usd'] ?? 0),
         'saldo_pendiente_usd' => floatval($orden['saldo_pendiente_usd'] ?? $monto_total_orden),

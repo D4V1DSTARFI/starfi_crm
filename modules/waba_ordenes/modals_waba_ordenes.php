@@ -112,7 +112,7 @@
                     <div class="row g-3">
                         <div class="col-12">
                             <label class="form-label fw-semibold small" for="pago_metodo">Método de Pago <span class="text-danger">*</span></label>
-                            <select name="metodo_pago" id="pago_metodo" class="form-select" required>
+                            <select name="metodo_pago" id="pago_metodo" class="form-select" autocomplete="off" required>
                                 <option value="">Seleccione la forma de pago...</option>
                                 <option value="Binance">Binance (USDT / Binance Pay)</option>
                                 <option value="Zelle">Zelle (USD)</option>
@@ -131,7 +131,7 @@
                     <div id="bloqueCamposDinamicosPago" class="row g-3 mt-1" style="display: none;">
                         <div class="col-md-6" id="wrapBanco" style="display: none;">
                             <label class="form-label fw-semibold small" id="lblPagoBanco" for="pago_banco_emisor">Banco Emisor <span class="text-danger">*</span></label>
-                            <select name="banco_emisor" id="pago_banco_emisor" class="form-select">
+                            <select name="banco_emisor" id="pago_banco_emisor" class="form-select" autocomplete="off">
                                 <option value="">Seleccione banco...</option>
                                 <option value="Banesco (0134)">Banesco (0134)</option>
                                 <option value="Banco de Venezuela (0102)">Banco de Venezuela (0102)</option>
@@ -176,7 +176,7 @@
                         <?php if (!empty($es_master)): ?>
                         <div class="col-md-6" id="wrapEstadoDestino">
                             <label class="form-label fw-semibold small" for="pago_estado_destino">Estado Inicial del Reporte</label>
-                            <select name="estado_destino" id="pago_estado_destino" class="form-select">
+                            <select name="estado_destino" id="pago_estado_destino" class="form-select" autocomplete="off">
                                 <option value="EN_REVISION" selected>PAGADA - PEND. REVISIÓN (Verificar ingreso luego)</option>
                                 <option value="PAGADO">PAGADO (Confirmar directo)</option>
                             </select>
@@ -286,7 +286,7 @@
                 <div class="modal-body">
                     <div class="mb-3">
                         <label class="form-label fw-bold small" for="selCicloMoraSede">Seleccione Sucursal a Configurar:</label>
-                        <select id="selCicloMoraSede" class="form-select">
+                        <select id="selCicloMoraSede" class="form-select" autocomplete="off">
                             <option value="">-- Seleccione una sede --</option>
                             <?php foreach ($sedes as $s): ?>
                                 <option value="<?= intval($s['id']) ?>"><?= htmlspecialchars((string)$s['nombre_sede'], ENT_QUOTES, 'UTF-8') ?></option>
@@ -301,7 +301,7 @@
                         <div class="row g-3 mb-3">
                             <div class="col-md-4">
                                 <label class="form-label small fw-semibold" for="ordCfgCicloCorte">Ciclo de Cierre Programado</label>
-                                <select id="ordCfgCicloCorte" class="form-select">
+                                <select id="ordCfgCicloCorte" class="form-select" autocomplete="off">
                                     <option value="MENSUAL">Mensual Automático</option>
                                     <option value="QUINCENAL">Quincenal Automático (Días 1 y 16)</option>
                                     <option value="SOLO_UMBRAL">Solo por Umbral USD</option>
@@ -318,7 +318,7 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label small fw-semibold" for="ordCfgTipoTarifa">Esquema de Margen</label>
-                                <select id="ordCfgTipoTarifa" class="form-select">
+                                <select id="ordCfgTipoTarifa" class="form-select" autocomplete="off">
                                     <option value="PORCENTAJE">Porcentaje Sobre Costo (+%)</option>
                                     <option value="FIJA">Tarifa Fija por Mensaje ($)</option>
                                     <option value="PORCENTAJE_VOLUMEN">Porcentaje Dinámico por Volumen</option>
@@ -366,7 +366,7 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label small fw-semibold" for="ordCfgPrefNotif">Canal Automático de Aviso</label>
-                                <select id="ordCfgPrefNotif" class="form-select">
+                                <select id="ordCfgPrefNotif" class="form-select" autocomplete="off">
                                     <option value="AMBOS">WhatsApp y Correo Electrónico</option>
                                     <option value="WHATSAPP">Solo WhatsApp</option>
                                     <option value="EMAIL">Solo Correo Electrónico</option>
@@ -455,7 +455,7 @@
                             <i class="fas fa-rotate me-1"></i>Subsanación de Pago Observado / Rechazado (<span id="lblSubsanarCodigoOrigen">-</span> · Intento Previo #<span id="lblSubsanarIntentoPrev">1</span>)
                         </div>
                         <div class="small text-dark mb-1">
-                            <strong>Motivo registrado por MASTER:</strong> <span id="lblSubsanarMotivoOrigen" class="text-danger fw-semibold">-</span>
+                            <strong>Motivo registrado por Tesorería:</strong> <span id="lblSubsanarMotivoOrigen" class="text-danger fw-semibold">-</span>
                         </div>
                         <div class="small text-muted">
                             Su intento anterior y su soporte previo permanecerán conservados intactos en el historial de auditoría; este envío registrará un nuevo intento verificable.
@@ -474,7 +474,7 @@
 
                                 <div class="mb-3">
                                     <label class="form-label small fw-bold" for="cons_sel_sede">Sucursal / Sede:</label>
-                                    <select id="cons_sel_sede" class="form-select form-select-sm" <?= empty($es_master) ? 'disabled' : '' ?>>
+                                    <select id="cons_sel_sede" class="form-select form-select-sm" autocomplete="off" <?= empty($es_master) ? 'disabled' : '' ?>>
                                         <?php if (!empty($es_master)): ?>
                                             <option value="">-- Seleccione la sede a conciliar --</option>
                                         <?php endif; ?>
@@ -531,7 +531,7 @@
                                 <div class="row g-2">
                                     <div class="col-12">
                                         <label class="form-label small fw-semibold" for="cons_metodo">Método de Pago <span class="text-danger">*</span></label>
-                                        <select name="metodo_pago" id="cons_metodo" class="form-select form-select-sm" required>
+                                        <select name="metodo_pago" id="cons_metodo" class="form-select form-select-sm" autocomplete="off" required>
                                             <option value="">Seleccione método...</option>
                                             <option value="Binance">Binance (USDT / Binance Pay)</option>
                                             <option value="Zelle">Zelle (USD)</option>
@@ -553,7 +553,7 @@
 
                                     <div class="col-12 col-sm-6" id="consWrapBanco" style="display:none;">
                                         <label class="form-label small fw-semibold" for="cons_banco">Banco Emisor</label>
-                                        <select name="banco_emisor" id="cons_banco" class="form-select form-select-sm">
+                                        <select name="banco_emisor" id="cons_banco" class="form-select form-select-sm" autocomplete="off">
                                             <option value="">Seleccione banco...</option>
                                             <option value="Banesco (0134)">Banesco (0134)</option>
                                             <option value="Banco de Venezuela (0102)">Banco de Venezuela (0102)</option>
@@ -585,7 +585,7 @@
                                     <?php if (!empty($es_master)): ?>
                                     <div class="col-12">
                                         <label class="form-label small fw-semibold" for="cons_estado_destino">Estado Inicial del Pago (MASTER)</label>
-                                        <select name="estado_destino" id="cons_estado_destino" class="form-select form-select-sm">
+                                        <select name="estado_destino" id="cons_estado_destino" class="form-select form-select-sm" autocomplete="off">
                                             <option value="EN_REVISION" selected>EN REVISIÓN (Verificar luego)</option>
                                             <option value="VERIFICADO">VERIFICADO DIRECTO (Acreditar facturas ya)</option>
                                         </select>
@@ -653,7 +653,7 @@
                                 <div class="p-2 bg-white border rounded mt-1" id="txVerNotas" style="white-space: pre-wrap;">-</div>
                             </div>
                             <div id="txBoxMotivoObservacion" class="alert alert-danger py-2 px-3 mt-2 mb-0 small d-none">
-                                <strong><i class="fas fa-triangle-exclamation me-1"></i>Motivo de Observación / Rechazo MASTER:</strong>
+                                <strong><i class="fas fa-triangle-exclamation me-1"></i>Motivo de Observación (Tesorería):</strong>
                                 <div id="txVerMotivoTexto" class="mt-1"></div>
                             </div>
                         </div>

@@ -1336,7 +1336,7 @@ $(document).ready(function () {
                         ? '<button type="button" class="btn btn-xs btn-outline-primary py-0 px-2 ms-1 btn-auditar-pago-tx" data-id-pago="' + escapeHtmlWaba(hid) + '" style="font-size:0.72rem;">Abrir</button>'
                         : '<span class="badge bg-dark ms-1" style="font-size:0.65rem;">Viendo ahora</span>';
                     const obsLine = h.motivo_observacion
-                        ? '<div class="text-danger small mt-1"><i class="fas fa-comment-dots me-1"></i><strong>Observación MASTER:</strong> ' + escapeHtmlWaba(h.motivo_observacion) + '</div>'
+                        ? '<div class="text-danger small mt-1"><i class="fas fa-comment-dots me-1"></i><strong>Observación de Tesorería:</strong> ' + escapeHtmlWaba(h.motivo_observacion) + '</div>'
                         : '';
 
                     $tl.append(

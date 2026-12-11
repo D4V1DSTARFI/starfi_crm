@@ -238,6 +238,91 @@ if (!function_exists('starfi_asset_v')) {
     }
 }
 
+if (!function_exists('starfi_seed_ot45_waba_client_portal_perm')) {
+    /**
+     * [QA-BUG-WABA4-02] Migración RBAC idempotente de una sola ejecución para el Portal Cliente OT 4/5:
+     * Habilita `waba_ordenes` (`permitido = 1`) para roles `ADMINISTRADOR`/`ADMIN` manteniendo `OPERADOR` en `0`,
+     * controlada por la marca persistente `config_sla.ot45_client_portal_perm_seeded` (id_sede = 0) para respetar
+     * cualquier revocación manual posterior desde `gestion_roles.php`. Usa 100% mysqli_prepare() sin DDL (safe en TX).
+     */
+    function starfi_seed_ot45_waba_client_portal_perm($con): void {
+        if (!($con instanceof mysqli)) {
+            return;
+        }
+        $stFlag = @$con->prepare("SELECT ot45_client_portal_perm_seeded FROM config_sla WHERE id_sede = 0 LIMIT 1");
+        if (!$stFlag || !@$stFlag->execute()) {
+            if ($stFlag) { @$stFlag->close(); }
+            return;
+        }
+        $resFlag = $stFlag->get_result();
+        $rowFlag = $resFlag ? $resFlag->fetch_assoc() : null;
+        $stFlag->close();
+        if (!$rowFlag || intval($rowFlag['ot45_client_portal_perm_seeded'] ?? 0) === 1) {
+            return;
+        }
+
+        $stRoles = @$con->prepare("SELECT id, nombre FROM roles WHERE id != 1 AND UPPER(TRIM(nombre)) != 'MASTER' ORDER BY id ASC");
+        $stChk   = @$con->prepare("SELECT id, permitido FROM permisos_roles WHERE id_rol = ? AND modulo = 'waba_ordenes' LIMIT 1");
+        $stUpd   = @$con->prepare("UPDATE permisos_roles SET permitido = ? WHERE id = ?");
+        $stIns   = @$con->prepare("INSERT INTO permisos_roles (id_rol, modulo, permitido) VALUES (?, 'waba_ordenes', ?)");
+        if (!$stRoles || !$stChk || !$stUpd || !$stIns || !@$stRoles->execute()) {
+            if ($stRoles) { @$stRoles->close(); }
+            if ($stChk)   { @$stChk->close(); }
+            if ($stUpd)   { @$stUpd->close(); }
+            if ($stIns)   { @$stIns->close(); }
+            return;
+        }
+
+        $resRoles = $stRoles->get_result();
+        $rolesList = [];
+        while ($resRoles && ($rr = $resRoles->fetch_assoc())) {
+            $rolesList[] = $rr;
+        }
+        $stRoles->close();
+
+        foreach ($rolesList as $rr) {
+            $rid  = intval($rr['id'] ?? 0);
+            $rnom = strtoupper(trim((string)($rr['nombre'] ?? '')));
+            if ($rid <= 0) {
+                continue;
+            }
+            $isAdminRole = ($rnom === 'ADMINISTRADOR' || $rnom === 'ADMIN');
+            $targetPerm  = $isAdminRole ? 1 : 0;
+
+            $stChk->bind_param('i', $rid);
+            if (@$stChk->execute()) {
+                $rEx = $stChk->get_result();
+                $rowEx = ($rEx && $rEx->num_rows > 0) ? $rEx->fetch_assoc() : null;
+                if ($rowEx) {
+                    $permRowId = intval($rowEx['id']);
+                    if ($isAdminRole && intval($rowEx['permitido']) !== 1) {
+                        $one = 1;
+                        $stUpd->bind_param('ii', $one, $permRowId);
+                        @$stUpd->execute();
+                    } elseif ($rnom === 'OPERADOR' && intval($rowEx['permitido']) !== 0) {
+                        $zero = 0;
+                        $stUpd->bind_param('ii', $zero, $permRowId);
+                        @$stUpd->execute();
+                    }
+                } else {
+                    $stIns->bind_param('ii', $rid, $targetPerm);
+                    @$stIns->execute();
+                }
+            }
+        }
+
+        $stChk->close();
+        $stUpd->close();
+        $stIns->close();
+
+        $stMark = @$con->prepare("UPDATE config_sla SET ot45_client_portal_perm_seeded = 1 WHERE id_sede = 0");
+        if ($stMark) {
+            @$stMark->execute();
+            $stMark->close();
+        }
+    }
+}
+
 if (!function_exists('starfi_ensure_sprint2_schema')) {
     function starfi_ensure_sprint2_schema($con) {
         if (!$con) {
@@ -247,7 +332,7 @@ if (!function_exists('starfi_ensure_sprint2_schema')) {
             return;
         }
         $dbHash = starfi_db_schema_hash($con);
-        $flag = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_sprint3_schema_v8_' . $dbHash . '.flag';
+        $flag = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_sprint3_schema_v9_' . $dbHash . '.flag';
         if (@file_exists($flag) && (time() - @filemtime($flag)) < 86400) {
             $chkTbl = @mysqli_query($con, "SHOW TABLES LIKE 'pipeline_oportunidades'");
             $chkIdxSent = @mysqli_query($con, "SHOW INDEX FROM `conversaciones` WHERE Key_name = 'idx_linea_sentimiento'");
@@ -255,7 +340,14 @@ if (!function_exists('starfi_ensure_sprint2_schema')) {
             $chkManPerm = @mysqli_query($con, "SELECT COUNT(*) AS c FROM `permisos_roles` WHERE `modulo` = 'manuales'");
             $rowManPerm = $chkManPerm ? mysqli_fetch_assoc($chkManPerm) : null;
             $hasManPerm = ($rowManPerm && intval($rowManPerm['c']) > 0);
-            if ($chkTbl && mysqli_num_rows($chkTbl) > 0 && $chkIdxSent && mysqli_num_rows($chkIdxSent) > 0 && $chkUkCli && mysqli_num_rows($chkUkCli) >= 3 && $hasManPerm) {
+            $chkSlaSeedCol = @mysqli_query($con, "SHOW COLUMNS FROM `config_sla` LIKE 'ot45_client_portal_perm_seeded'");
+            $hasOt45PermSeed = false;
+            if ($chkSlaSeedCol && mysqli_num_rows($chkSlaSeedCol) > 0) {
+                $chkOt45Val = @mysqli_query($con, "SELECT `ot45_client_portal_perm_seeded` AS s FROM `config_sla` WHERE `id_sede` = 0 LIMIT 1");
+                $rowOt45Val = $chkOt45Val ? mysqli_fetch_assoc($chkOt45Val) : null;
+                $hasOt45PermSeed = ($rowOt45Val && intval($rowOt45Val['s']) === 1);
+            }
+            if ($chkTbl && mysqli_num_rows($chkTbl) > 0 && $chkIdxSent && mysqli_num_rows($chkIdxSent) > 0 && $chkUkCli && mysqli_num_rows($chkUkCli) >= 3 && $hasManPerm && $hasOt45PermSeed) {
                 return;
             }
         }
@@ -364,11 +456,16 @@ if (!function_exists('starfi_ensure_sprint2_schema')) {
             `amarillo_max_min` INT NOT NULL DEFAULT 15,
             `round_robin_online_min` INT NOT NULL DEFAULT 5,
             `alerta_sonora_activa` TINYINT(1) NOT NULL DEFAULT 1,
+            `ot45_client_portal_perm_seeded` TINYINT(1) NOT NULL DEFAULT 0,
             `fecha_actualizacion` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $chkColOt45Sla = @mysqli_query($con, "SHOW COLUMNS FROM `config_sla` LIKE 'ot45_client_portal_perm_seeded'");
+        if ($chkColOt45Sla && mysqli_num_rows($chkColOt45Sla) === 0) {
+            @mysqli_query($con, "ALTER TABLE `config_sla` ADD COLUMN `ot45_client_portal_perm_seeded` TINYINT(1) NOT NULL DEFAULT 0 AFTER `alerta_sonora_activa`");
+        }
         @mysqli_query($con, "INSERT IGNORE INTO `config_sla` (`id_sede`, `verde_max_min`, `amarillo_max_min`, `round_robin_online_min`, `alerta_sonora_activa`) VALUES (0, 5, 15, 5, 1)");
 
-        // 5. Auto-siembra idempotente RBAC del módulo 'manuales' (permitido=1 para ADMINISTRADOR/ADMIN y permitido=0 para demás roles no-Master)
+        // 5. Auto-siembra idempotente RBAC del módulo 'manuales' y migración única OT 4/5 de 'waba_ordenes' (permitido=1 para ADMINISTRADOR/ADMIN y permitido=0 para OPERADOR)
         $chkRolesTbl = @mysqli_query($con, "SHOW TABLES LIKE 'roles'");
         $chkPermTbl  = @mysqli_query($con, "SHOW TABLES LIKE 'permisos_roles'");
         if ($chkRolesTbl && mysqli_num_rows($chkRolesTbl) > 0 && $chkPermTbl && mysqli_num_rows($chkPermTbl) > 0) {
@@ -398,6 +495,8 @@ if (!function_exists('starfi_ensure_sprint2_schema')) {
             if ($stmtRolesSeed) { @$stmtRolesSeed->close(); }
             if ($stmtChkSeed)   { @$stmtChkSeed->close(); }
             if ($stmtInsSeed)   { @$stmtInsSeed->close(); }
+
+            starfi_seed_ot45_waba_client_portal_perm($con);
         }
 
         @file_put_contents($flag, date('Y-m-d H:i:s'));

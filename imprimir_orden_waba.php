@@ -364,20 +364,22 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
             $costo_meta_total = $costo_meta_ord;
         }
 
-        $factor   = ($costo_meta_total > 0) ? (($costo_meta_total + $margen_total) / $costo_meta_total) : 1.0;
-        $subtotal = $monto_total_ord;
-        $impuesto = 0.0;
-        $total    = $monto_total_ord;
+        $factor     = ($costo_meta_total > 0) ? (($costo_meta_total + $margen_total) / $costo_meta_total) : 1.0;
+        $totalRound = round(max(0.0, $monto_total_ord), 2);
+        $subtotal   = $totalRound;
+        $impuesto   = 0.0;
+        $total      = $totalRound;
 
         $items_pagados   = [];
         $items_gratuitos = [];
+        $sumItemsPagados = 0.0;
 
         if (!empty($detalles_validos)) {
             $is_first = true;
             foreach ($detalles_validos as $d) {
                 $costo_final_item = floatval($d['_costo_base']) * $factor;
                 if ($costo_meta_total == 0 && $is_first) {
-                    $costo_final_item = $subtotal;
+                    $costo_final_item = $totalRound;
                 }
                 $is_first = false;
 
@@ -390,17 +392,28 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
 
                 $nomConcepto = trim((string)($d['nombre_plantilla'] ?? 'Servicio de Mensajería WhatsApp API'));
                 $catConcepto = strtoupper(trim((string)($d['categoria'] ?? 'MARKETING')));
+                $subRounded  = round($costo_final_item, 2);
 
-                if ($pagados > 0 || $costo_final_item > 0) {
-                    $divUnit = $pagados > 0 ? $pagados : max(1, $vol_item);
+                if ($pagados > 0 || $subRounded > 0) {
+                    // [QA-BUG-WABA4-03] Cantidad facturable real sin duplicar mensajes gratuitos reportados en Tabla B
+                    if ($pagados > 0) {
+                        $cantFacturable = $pagados;
+                    } elseif ($vol_item > $grat_item) {
+                        $cantFacturable = $vol_item - $grat_item;
+                    } else {
+                        $cantFacturable = 0;
+                    }
+                    $divUnit = ($cantFacturable > 0) ? $cantFacturable : 1;
+                    $sumItemsPagados = round($sumItemsPagados + $subRounded, 2);
+
                     $items_pagados[] = [
                         'concepto'    => $nomConcepto,
                         'categoria'   => $catConcepto,
-                        'volumen'     => $pagados > 0 ? $pagados : $vol_item,
+                        'volumen'     => $cantFacturable,
                         'gratuitos'   => 0,
-                        'pagados'     => $pagados > 0 ? $pagados : $vol_item,
-                        'precio_unit' => $costo_final_item / $divUnit,
-                        'total_usd'   => $costo_final_item,
+                        'pagados'     => $cantFacturable,
+                        'precio_unit' => round($subRounded / $divUnit, 4),
+                        'total_usd'   => $subRounded,
                     ];
                 }
 
@@ -418,15 +431,36 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
             }
         }
 
-        if (empty($items_pagados) && empty($items_gratuitos)) {
-            $divConsolidado = $mensajes_totales_ord > 0 ? $mensajes_totales_ord : 1;
+        // [QA-BUG-WABA4-01] Reconciliación exacta al centavo sobre el último renglón facturable con total_usd > 0
+        if (!empty($items_pagados) && $totalRound > 0) {
+            $diffCent = round($totalRound - $sumItemsPagados, 2);
+            if (abs($diffCent) >= 0.01 && abs($diffCent) <= 0.05) {
+                $targetIdx = -1;
+                for ($idx = count($items_pagados) - 1; $idx >= 0; $idx--) {
+                    if (floatval($items_pagados[$idx]['total_usd']) > 0 && (floatval($items_pagados[$idx]['total_usd']) + $diffCent) >= 0.0) {
+                        $targetIdx = $idx;
+                        break;
+                    }
+                }
+                if ($targetIdx >= 0) {
+                    $adjSub  = round(floatval($items_pagados[$targetIdx]['total_usd']) + $diffCent, 2);
+                    $divLast = max(1, intval($items_pagados[$targetIdx]['pagados']));
+                    $items_pagados[$targetIdx]['total_usd']   = $adjSub;
+                    $items_pagados[$targetIdx]['precio_unit'] = round($adjSub / $divLast, 4);
+                }
+            }
+        }
+
+        if (empty($items_pagados) && ($totalRound > 0 || empty($items_gratuitos))) {
+            $cantConsolidado = empty($items_gratuitos) ? $mensajes_totales_ord : 0;
+            $divConsolidado  = $cantConsolidado > 0 ? $cantConsolidado : 1;
             $items_pagados[] = [
                 'concepto'    => 'Servicios de Mensajería Consolidada WhatsApp API',
                 'categoria'   => 'CONSOLIDADO',
-                'volumen'     => $mensajes_totales_ord,
+                'volumen'     => $cantConsolidado,
                 'gratuitos'   => 0,
-                'pagados'     => $mensajes_totales_ord,
-                'precio_unit' => $subtotal / $divConsolidado,
+                'pagados'     => $cantConsolidado,
+                'precio_unit' => round($subtotal / $divConsolidado, 4),
                 'total_usd'   => $subtotal,
             ];
         }
@@ -550,6 +584,11 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
             $texto_estado = 'ABONADA PARCIAL (RESTA $' . number_format($saldo_pendiente_vm, 2) . ')';
         }
 
+        $tot_pag_norm          = ($tot_pag > 0) ? $tot_pag : max(0, $mensajes_totales_ord - $tot_gra);
+        $totCombinado          = max($tot_ent, $tot_gra + $tot_pag_norm);
+        $mensajes_totales_norm = max($mensajes_totales_ord, $totCombinado);
+        $tot_entregados_norm   = ($totCombinado > 0) ? $totCombinado : $mensajes_totales_norm;
+
         return [
             'id_orden'                 => $id_orden,
             'id_sede_orden'            => $id_sede_orden,
@@ -563,10 +602,10 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
             'fecha_vencimiento'        => $fecha_vencimiento,
             'fecha_desde'              => (string)($o['fecha_desde'] ?? ''),
             'fecha_hasta'              => (string)($o['fecha_hasta'] ?? ''),
-            'mensajes_totales_ord'     => $mensajes_totales_ord,
-            'tot_entregados'           => ($tot_ent > 0 ? $tot_ent : $mensajes_totales_ord),
+            'mensajes_totales_ord'     => $mensajes_totales_norm,
+            'tot_entregados'           => $tot_entregados_norm,
             'tot_gratuitos'            => $tot_gra,
-            'tot_pagados'              => ($tot_pag > 0 ? $tot_pag : max(0, $mensajes_totales_ord - $tot_gra)),
+            'tot_pagados'              => $tot_pag_norm,
             'items_pagados'            => $items_pagados,
             'items_gratuitos'          => $items_gratuitos,
             'subtotal'                 => $subtotal,
@@ -845,7 +884,7 @@ if (!function_exists('starfi_create_waba_order_fpdf')) {
                 $pdf->SetFillColor(240, 249, 255);
                 $pdf->SetDrawColor(2, 132, 199);
                 $hdrRgb = [3, 105, 161];
-                $hdrTitle = 'REPORTE DE PAGO (PENDIENTE POR VERIFICACIÓN MASTER)';
+                $hdrTitle = 'REPORTE DE PAGO (PENDIENTE POR VERIFICACIÓN DE TESORERÍA)';
             } else {
                 $pdf->SetFillColor(240, 253, 244);
                 $pdf->SetDrawColor(22, 163, 74);
@@ -1085,7 +1124,7 @@ if (!function_exists('starfi_prepare_waba_payment_receipt_view_model')) {
             $estadoRgb = [220, 38, 38];
         } else {
             $tituloDoc = 'Constancia de Pago';
-            $estadoTxt = ($estPago === 'EN_REVISION') ? 'EN REVISIÓN MASTER' : 'REPORTADO (PEND. VERIF.)';
+            $estadoTxt = ($estPago === 'EN_REVISION') ? 'EN REVISIÓN POR TESORERÍA' : 'REPORTADO (PEND. VERIF.)';
             $estadoRgb = [2, 132, 199];
         }
 
@@ -1273,7 +1312,7 @@ if (!function_exists('starfi_create_waba_payment_receipt_fpdf')) {
             $pdf->SetFillColor(240, 253, 244);
             $pdf->SetDrawColor(22, 163, 74);
             $hdrRgb = [22, 101, 52];
-            $hdrTxt = 'CERTIFICACIÓN DE CONCILIACIÓN Y AUDITORÍA MASTER';
+            $hdrTxt = 'CERTIFICACIÓN DE CONCILIACIÓN Y TESORERÍA';
         } elseif ($vm['estado_pago'] === 'OBSERVADO_RECHAZADO') {
             $pdf->SetFillColor(254, 242, 242);
             $pdf->SetDrawColor(220, 38, 38);
@@ -1306,9 +1345,9 @@ if (!function_exists('starfi_create_waba_payment_receipt_fpdf')) {
 
         $detalleAud = '';
         if ($vm['motivo_observacion'] !== '') {
-            $detalleAud = 'Motivo Observación MASTER: ' . $vm['motivo_observacion'];
+            $detalleAud = 'Motivo de Observación (Tesorería): ' . $vm['motivo_observacion'];
         } elseif ($vm['notas_verificacion'] !== '') {
-            $detalleAud = 'Dictamen MASTER: ' . $vm['notas_verificacion'];
+            $detalleAud = 'Dictamen de Tesorería: ' . $vm['notas_verificacion'];
         } elseif ($vm['notas_reporte'] !== '') {
             $detalleAud = 'Detalle Reportado: ' . $vm['notas_reporte'];
         }
@@ -1793,7 +1832,7 @@ if ($id_pago > 0) {
 
         <?php if ($vmPago['motivo_observacion'] !== ''): ?>
             <div class="box" style="border-color: #fca5a5; background: #fef2f2; color: #991b1b;">
-                <strong>Motivo de Observación / Rechazo MASTER:</strong> <?= htmlspecialchars($vmPago['motivo_observacion'], ENT_QUOTES, 'UTF-8') ?>
+                <strong>Motivo de Observación (Tesorería):</strong> <?= htmlspecialchars($vmPago['motivo_observacion'], ENT_QUOTES, 'UTF-8') ?>
             </div>
         <?php endif; ?>
 
@@ -2300,7 +2339,7 @@ if ($vm['comprobante_rel'] !== '') {
         $htmlBoxTitle = ($vm['estado_orden'] === 'PAGADO')
             ? 'CONSTANCIA DE PAGO REGISTRADO Y VERIFICADO'
             : (($vm['estado_orden'] === 'EN_REVISION')
-                ? 'REPORTE DE PAGO (PENDIENTE POR VERIFICACIÓN MASTER)'
+                ? 'REPORTE DE PAGO (PENDIENTE POR VERIFICACIÓN DE TESORERÍA)'
                 : ('CONSTANCIA DE ABONO PARCIAL VERIFICADO (SALDO PENDIENTE: $' . number_format($htmlSaldo, 2) . ' USD)'));
         ?>
         <div class="<?= $htmlIsVerifiedBox ? 'payment-receipt-box' : 'payment-review-box' ?>">

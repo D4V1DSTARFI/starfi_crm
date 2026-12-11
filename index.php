@@ -636,19 +636,22 @@ if (!$db_online && $is_master_emergency) {
             </div>
             <?php endif; ?>
 
-            <!-- 7. Panel de Órdenes de Cobro -->
+            <!-- 7. Panel de Órdenes de Cobro / Mis Facturas y Estado de Cuenta -->
             <?php if (hasPermission('waba_ordenes')): ?>
+            <?php $es_master_waba_card = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)$rol_agente)) === 'MASTER'); ?>
             <div class="col-12 col-md-6 col-lg-4">
                 <a href="modules/waba_ordenes/waba_ordenes.php" class="module-card">
                     <div>
                         <div class="icon-container" style="background-color: rgba(220, 53, 69, 0.1); color: var(--danger-color, #dc3545);">
                             <i class="bi bi-receipt"></i>
                         </div>
-                        <h4 class="module-title">Panel de Órdenes WABA</h4>
-                        <p class="module-desc">Gestión administrativa de los estados de cuenta, facturas generadas a las sedes y reenvío de notificaciones.</p>
+                        <h4 class="module-title"><?= $es_master_waba_card ? 'Panel de Órdenes WABA' : 'Mis Facturas y Estado de Cuenta' ?></h4>
+                        <p class="module-desc"><?= $es_master_waba_card
+                            ? 'Gestión administrativa de los estados de cuenta, facturas generadas a las sedes y reenvío de notificaciones.'
+                            : 'Consulta tu saldo WABA en USD y Bs. (BCV), descarga facturas y recibos verificados en 1 clic y reporta o subsana pagos de tu sede.' ?></p>
                     </div>
                     <div class="action-link" style="color: var(--danger-color, #dc3545);">
-                        Ir al Panel <i class="bi bi-arrow-right"></i>
+                        <?= $es_master_waba_card ? 'Ir al Panel' : 'Ver Estado de Cuenta' ?> <i class="bi bi-arrow-right"></i>
                     </div>
                 </a>
             </div>

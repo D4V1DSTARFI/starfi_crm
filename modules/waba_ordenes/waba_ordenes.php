@@ -528,7 +528,7 @@ $nombre_sede_cliente = (!empty($sedes[0]['nombre_sede'])) ? (string)$sedes[0]['n
                                     <form id="formFiltrosOrdenesWaba" class="row g-2 align-items-end flex-wrap" autocomplete="off">
                                         <div class="col-12 col-sm-6 col-xl-3">
                                             <label for="filter_sede" class="form-label mb-1 fw-semibold small text-secondary">Sede / Sucursal</label>
-                                            <select id="filter_sede" class="form-select" <?= !$es_master ? 'disabled' : '' ?>>
+                                            <select id="filter_sede" class="form-select" autocomplete="off" <?= !$es_master ? 'disabled' : '' ?>>
                                                 <?php if ($es_master): ?>
                                                     <option value="">Todas las Sedes</option>
                                                 <?php endif; ?>
@@ -541,7 +541,7 @@ $nombre_sede_cliente = (!empty($sedes[0]['nombre_sede'])) ? (string)$sedes[0]['n
                                         </div>
                                         <div class="col-12 col-sm-6 col-xl-2">
                                             <label for="filter_estado" class="form-label mb-1 fw-semibold small text-secondary">Estado</label>
-                                            <select id="filter_estado" class="form-select">
+                                            <select id="filter_estado" class="form-select" autocomplete="off">
                                                 <option value="">Todos los Estados</option>
                                                 <option value="PENDIENTE">PENDIENTE</option>
                                                 <option value="EN_REVISION">PAGADA (PEND. REVISIÓN)</option>
@@ -649,7 +649,7 @@ $nombre_sede_cliente = (!empty($sedes[0]['nombre_sede'])) ? (string)$sedes[0]['n
                                     <form id="formFiltrosPagosWaba" class="row g-2 align-items-end flex-wrap" autocomplete="off">
                                         <div class="col-12 col-sm-6 col-xl-2">
                                             <label for="filter_pago_sede" class="form-label mb-1 fw-semibold small text-secondary">Sede / Sucursal</label>
-                                            <select id="filter_pago_sede" class="form-select" <?= !$es_master ? 'disabled' : '' ?>>
+                                            <select id="filter_pago_sede" class="form-select" autocomplete="off" <?= !$es_master ? 'disabled' : '' ?>>
                                                 <?php if ($es_master): ?>
                                                     <option value="">Todas las Sedes</option>
                                                 <?php endif; ?>
@@ -662,7 +662,7 @@ $nombre_sede_cliente = (!empty($sedes[0]['nombre_sede'])) ? (string)$sedes[0]['n
                                         </div>
                                         <div class="col-12 col-sm-6 col-xl-2">
                                             <label for="filter_pago_metodo" class="form-label mb-1 fw-semibold small text-secondary">Método de Pago</label>
-                                            <select id="filter_pago_metodo" class="form-select">
+                                            <select id="filter_pago_metodo" class="form-select" autocomplete="off">
                                                 <option value="">Todos los Métodos</option>
                                                 <option value="Binance">Binance</option>
                                                 <option value="Zelle">Zelle</option>
@@ -673,7 +673,7 @@ $nombre_sede_cliente = (!empty($sedes[0]['nombre_sede'])) ? (string)$sedes[0]['n
                                         </div>
                                         <div class="col-12 col-sm-6 col-xl-2">
                                             <label for="filter_pago_estado" class="form-label mb-1 fw-semibold small text-secondary">Estado del Pago</label>
-                                            <select id="filter_pago_estado" class="form-select">
+                                            <select id="filter_pago_estado" class="form-select" autocomplete="off">
                                                 <option value="">Todos los Estados</option>
                                                 <option value="REPORTADO">REPORTADO</option>
                                                 <option value="EN_REVISION">EN REVISIÓN</option>

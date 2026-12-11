@@ -2908,10 +2908,10 @@ if ($con) {
             $detClientOt4B    = starfi_build_waba_order_details_payload($con, $idOrdOt4B, false, 9957);
             $reciboVerBinOt4  = starfi_build_waba_payment_receipt_pdf_from_db($con, $idPagoOt4_2);
 
-            // Verificar que el 100% de <input> (no hidden/checkbox/radio) y <textarea> en waba_ordenes.php y modals_waba_ordenes.php posean autocomplete="off"
+            // Verificar que el 100% de <input> (no hidden/checkbox/radio), <select> y <textarea> en waba_ordenes.php y modals_waba_ordenes.php posean autocomplete="off"
             $missingAutoWaba = [];
             foreach (['waba_ordenes.php' => $wabaViewSrcOt4, 'modals_waba_ordenes.php' => $wabaModSrcOt4] as $fNameW => $srcW) {
-                if (preg_match_all('/<(input|textarea)\b[^>]*>/i', $srcW, $mInputsW)) {
+                if (preg_match_all('/<(input|select|textarea)\b[^>]*>/i', $srcW, $mInputsW)) {
                     foreach ($mInputsW[0] as $tagW) {
                         if (preg_match('/\btype\s*=\s*["\'](?:hidden|checkbox|radio)["\']/i', $tagW)) {
                             continue;
@@ -3134,6 +3134,252 @@ if ($con) {
                 $capWabaCnt === 4 &&
                 $capCampCnt === 4 &&
                 $capPipeCnt === 4
+            );
+
+            // =====================================================================
+            // BLOQUE OT-QA-CRM-2026-1211-13 (Expediente #126): Remediación WABA4-01 .. WABA4-05
+            // =====================================================================
+            echo "\n[OT WABA4] Verificando paridad aritmética UI/PDF/SQL en el 100% de órdenes reales + filas gratuitas 24h, RBAC ADMINISTRADOR vs OPERADOR, contadores sin doble conteo, 16 <select> autocomplete=\"off\" y rótulos sin jerga MASTER...\n";
+
+            // Crear 2 órdenes sintéticas de borde en sede 9957 cuya ÚLTIMA fila es 100% gratuita SERVICE (ventana 24h)
+            // con $diffCent = +0.01 y $diffCent = -0.01 respectivamente, más 1 orden con cargo residual (vol=125, gra=125, pag=0, base=0.1017)
+            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9957, 'NC-2026-9957C', '2026-10-01', '2026-10-15', '2026-10-16', '2026-10-21', 1073, 76.0410, 7.6041, 83.6451, 'PENDIENTE')");
+            $idOrdSynPlus = (int)$con->insert_id;
+            $con->query("INSERT INTO waba_ordenes_detalles (id_orden, nombre_plantilla, categoria, costo_base, volumen, mensajes_gratuitos, mensajes_pagados) VALUES
+                ($idOrdSynPlus, 'Mensajes de Marketing', 'MARKETING', 75.7020, 2697, 1654, 1043),
+                ($idOrdSynPlus, 'Mensajes de Utilidad', 'UTILITY', 0.3390, 30, 0, 30),
+                ($idOrdSynPlus, 'Mensajes de Servicio 24h', 'SERVICE', 0.0000, 50, 50, 0),
+                ($idOrdSynPlus, 'Margen Administrativo (CRM)', 'ADMIN', 7.6041, 1, 0, 0)");
+
+            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9957, 'NC-2026-9957D', '2026-10-16', '2026-10-31', '2026-11-01', '2026-11-06', 928, 57.4947, 5.7495, 63.2300, 'PENDIENTE')");
+            $idOrdSynMinus = (int)$con->insert_id;
+            $con->query("INSERT INTO waba_ordenes_detalles (id_orden, nombre_plantilla, categoria, costo_base, volumen, mensajes_gratuitos, mensajes_pagados) VALUES
+                ($idOrdSynMinus, 'Mensajes de Marketing', 'MARKETING', 57.3930, 753, 0, 753),
+                ($idOrdSynMinus, 'Mensajes de Utilidad (Notificaciones)', 'UTILITY', 0.1017, 125, 125, 0),
+                ($idOrdSynMinus, 'Mensajes de Servicio y Atención (Bandeja/Bot)', 'SERVICE', 0.0000, 50, 50, 0),
+                ($idOrdSynMinus, 'Margen Administrativo (CRM)', 'ADMIN', 5.7495, 1, 0, 0)");
+
+            // [WABA4-01] & [WABA4-03]: Barrido sobre el 100% de las órdenes en waba_ordenes_cobro (50 reales + sintéticas)
+            $allOrdersResW4 = $con->query("SELECT * FROM waba_ordenes_cobro ORDER BY id ASC");
+            $totalOrdersCheckedW4 = 0;
+            $mismatchCentOrders   = [];
+            $freeRowChargedOrders = [];
+            $counterViolations    = [];
+
+            while ($allOrdersResW4 && ($ordRowW4 = $allOrdersResW4->fetch_assoc())) {
+                $totalOrdersCheckedW4++;
+                $oidW4  = (int)$ordRowW4['id'];
+                $sidW4  = (int)$ordRowW4['id_sede'];
+                $sqlTot = round(max(0.0, floatval($ordRowW4['monto_total'] ?? ($ordRowW4['monto_total_usd'] ?? 0))), 2);
+
+                $detRowsW4 = [];
+                $rDetW4 = $con->query("SELECT * FROM waba_ordenes_detalles WHERE id_orden = $oidW4 ORDER BY id ASC");
+                while ($rDetW4 && ($drW4 = $rDetW4->fetch_assoc())) {
+                    $detRowsW4[] = $drW4;
+                }
+
+                $uiPayloadW4 = starfi_build_waba_order_details_payload($con, $oidW4, false, $sidW4);
+                $vmPdfW4     = starfi_prepare_waba_order_view_model(
+                    $ordRowW4,
+                    ['id' => $sidW4, 'nombre_sede' => 'Sede #' . $sidW4],
+                    [],
+                    ['nombre_comercial' => 'Sede #' . $sidW4],
+                    $detRowsW4
+                );
+
+                $sumUiW4 = 0.0;
+                foreach (($uiPayloadW4['data'] ?? []) as $idxUi => $itUi) {
+                    $subUi = round(floatval($itUi['subtotal_final'] ?? 0), 2);
+                    $sumUiW4 = round($sumUiW4 + $subUi, 2);
+                    // Verificar que ninguna fila 100% gratuita en BD (pagados==0 && costo_base==0) reciba cargo > 0
+                    foreach ($detRowsW4 as $rawDr) {
+                        if (strtoupper(trim((string)($rawDr['categoria'] ?? ''))) === 'ADMIN') {
+                            continue;
+                        }
+                        $rawBase = isset($rawDr['costo_base']) ? floatval($rawDr['costo_base']) : floatval($rawDr['subtotal_usd'] ?? 0);
+                        if (
+                            intval($rawDr['mensajes_pagados'] ?? 0) === 0 &&
+                            intval($rawDr['mensajes_gratuitos'] ?? 0) > 0 &&
+                            $rawBase <= 0.000001 &&
+                            (string)($rawDr['nombre_plantilla'] ?? '') === (string)($itUi['nombre_plantilla'] ?? '') &&
+                            $subUi > 0.0
+                        ) {
+                            $freeRowChargedOrders[] = "ord#$oidW4:UI:$subUi";
+                        }
+                    }
+                }
+
+                $sumPdfW4 = 0.0;
+                $sumTabAQty = 0;
+                foreach (($vmPdfW4['items_pagados'] ?? []) as $itPdf) {
+                    $sumPdfW4 = round($sumPdfW4 + round(floatval($itPdf['total_usd'] ?? 0), 2), 2);
+                    $sumTabAQty += intval($itPdf['pagados'] ?? 0);
+                }
+                $sumTabBQty = 0;
+                foreach (($vmPdfW4['items_gratuitos'] ?? []) as $itFreePdf) {
+                    $sumTabBQty += intval($itFreePdf['gratuitos'] ?? 0);
+                    if (floatval($itFreePdf['total_usd'] ?? 0) > 0.0) {
+                        $freeRowChargedOrders[] = "ord#$oidW4:PDF_FREE";
+                    }
+                }
+
+                if (abs($sumUiW4 - $sqlTot) >= 0.009 || abs($sumPdfW4 - $sqlTot) >= 0.009 || abs($sumUiW4 - $sumPdfW4) >= 0.009) {
+                    $mismatchCentOrders[] = "ord#$oidW4(SQL=$sqlTot,UI=$sumUiW4,PDF=$sumPdfW4)";
+                }
+
+                $vmMsgTot = intval($vmPdfW4['mensajes_totales_ord'] ?? 0);
+                $vmEnt    = intval($vmPdfW4['tot_entregados'] ?? 0);
+                $vmGra    = intval($vmPdfW4['tot_gratuitos'] ?? 0);
+                $vmPag    = intval($vmPdfW4['tot_pagados'] ?? 0);
+                $normOrdRow = starfi_normalize_waba_order_row($ordRowW4, $con);
+                $normMsgTot = intval($normOrdRow['mensajes_totales'] ?? 0);
+
+                if ($vmMsgTot < $vmEnt || $vmEnt < ($vmGra + $vmPag) || $normMsgTot < $vmEnt) {
+                    $counterViolations[] = "ord#$oidW4(tot=$vmMsgTot,ent=$vmEnt,gra=$vmGra,pag=$vmPag,norm=$normMsgTot)";
+                }
+                if (!empty($detRowsW4) && ($sumTabAQty + $sumTabBQty) > $vmEnt) {
+                    $counterViolations[] = "ord#$oidW4:DOUBLE_COUNT(TabA=$sumTabAQty+TabB=$sumTabBQty>Ent=$vmEnt)";
+                }
+            }
+
+            // Verificar específicamente Orden sintética #9957C (clon exacto de Orden #38: $83.27 + $0.38 = $83.65 y 2,777 mensajes totales con fila SERVICE gratuita intacta en $0.00)
+            $detSynPlusUi = starfi_build_waba_order_details_payload($con, $idOrdSynPlus, false, 9957);
+            $ordSynPlusRaw = $con->query("SELECT * FROM waba_ordenes_cobro WHERE id = $idOrdSynPlus")->fetch_assoc();
+            $detSynPlusRaw = [];
+            $rSynP = $con->query("SELECT * FROM waba_ordenes_detalles WHERE id_orden = $idOrdSynPlus ORDER BY id ASC");
+            while ($rSynP && ($rpS = $rSynP->fetch_assoc())) { $detSynPlusRaw[] = $rpS; }
+            $vmSynPlus = starfi_prepare_waba_order_view_model($ordSynPlusRaw, ['id' => 9957, 'nombre_sede' => 'QA 9957'], [], ['nombre_comercial' => 'QA 9957'], $detSynPlusRaw);
+
+            qa_check("[WABA4-01] Paridad aritmética exacta ($0.00 diferencia) entre UI (#modalDetalleOrden), Tabla A del PDF (imprimir_orden_waba.php) y monto_total SQL en el 100% de las órdenes ($totalOrdersCheckedW4 evaluadas) protegiendo filas gratuitas 24h ($0.00)",
+                $totalOrdersCheckedW4 >= 4 &&
+                empty($mismatchCentOrders) &&
+                empty($freeRowChargedOrders) &&
+                abs(floatval($detSynPlusUi['data'][0]['subtotal_final'] ?? 0) - 83.27) < 0.001 &&
+                abs(floatval($detSynPlusUi['data'][1]['subtotal_final'] ?? 0) - 0.38) < 0.001 &&
+                abs(floatval($detSynPlusUi['data'][2]['subtotal_final'] ?? -1)) < 0.001 &&
+                abs(floatval($vmSynPlus['items_pagados'][0]['total_usd'] ?? 0) - 83.27) < 0.001 &&
+                abs(floatval($vmSynPlus['items_pagados'][1]['total_usd'] ?? 0) - 0.38) < 0.001,
+                implode(', ', array_merge($mismatchCentOrders, $freeRowChargedOrders))
+            );
+
+            // [WABA4-02] RBAC por defecto para ADMINISTRADOR (permitido=1) manteniendo bloqueado OPERADOR (permitido=0 / HTTP 403) + respeto a revocación manual post-migración
+            $prevSessionAgente = $_SESSION['agente_id'] ?? null;
+            starfi_seed_ot45_waba_client_portal_perm($con);
+
+            // Crear usuarios sintéticos de prueba dentro del ROLLBACK para certificar hasPermission('waba_ordenes') en ADMINISTRADOR (rol='2') vs OPERADOR (rol='3')
+            $con->query("INSERT INTO usuario (usuario, contrasena, estado, rol, id_sede) VALUES ('qa_admin_waba4', 'hash', 'ACTIVO', '2', 9957)");
+            $idUserAdminW4 = (int)$con->insert_id;
+            $con->query("INSERT INTO usuario (usuario, contrasena, estado, rol, id_sede) VALUES ('qa_oper_waba4', 'hash', 'ACTIVO', '3', 9957)");
+            $idUserOperW4 = (int)$con->insert_id;
+
+            $_SESSION['agente_id'] = $idUserAdminW4;
+            $adminCanAccessWaba = hasPermission('waba_ordenes', $con);
+
+            $_SESSION['agente_id'] = $idUserOperW4;
+            $operCanAccessWaba = hasPermission('waba_ordenes', $con);
+
+            // Verificar que si MASTER revoca manualmente permitido=0 con ot45_client_portal_perm_seeded=1, la migración NO sobrescribe la decisión de MASTER
+            $con->query("UPDATE permisos_roles SET permitido = 0 WHERE id_rol = 2 AND modulo = 'waba_ordenes'");
+            starfi_seed_ot45_waba_client_portal_perm($con);
+            $_SESSION['agente_id'] = $idUserAdminW4;
+            $manualRevokeRespected = (hasPermission('waba_ordenes', $con) === false);
+
+            // Verificar fallback de hasPermission() cuando no existe fila en permisos_roles (ADMINISTRADOR -> true, OPERADOR -> false)
+            $con->query("DELETE FROM permisos_roles WHERE id_rol IN (2, 3) AND modulo = 'waba_ordenes'");
+            $_SESSION['agente_id'] = $idUserAdminW4;
+            $fallbackNoRowAdminOk = (hasPermission('waba_ordenes', $con) === true);
+            $_SESSION['agente_id'] = $idUserOperW4;
+            $fallbackNoRowOperBlocked = (hasPermission('waba_ordenes', $con) === false);
+
+            // Y cuando ot45_client_portal_perm_seeded=0 (BD recién restaurada), la migración única vuelve a habilitar ADMINISTRADOR=1 y OPERADOR=0
+            $con->query("UPDATE config_sla SET ot45_client_portal_perm_seeded = 0 WHERE id_sede = 0");
+            starfi_seed_ot45_waba_client_portal_perm($con);
+            $_SESSION['agente_id'] = $idUserAdminW4;
+            $reSeededAdminOk = (hasPermission('waba_ordenes', $con) === true);
+            $_SESSION['agente_id'] = $idUserOperW4;
+            $reSeededOperBlocked = (hasPermission('waba_ordenes', $con) === false);
+
+            if ($prevSessionAgente === null) {
+                unset($_SESSION['agente_id']);
+            } else {
+                $_SESSION['agente_id'] = $prevSessionAgente;
+            }
+
+            $gestRolesSrcW4 = (string)file_get_contents($root . '/modules/gestion_roles/back_gestion_roles.php');
+            qa_check("[WABA4-02] RBAC habilita waba_ordenes por defecto para ADMINISTRADOR (permitido=1) manteniendo bloqueado OPERADOR (permitido=0), con marca idempotente que respeta revocaciones manuales futuras",
+                $adminCanAccessWaba === true &&
+                $operCanAccessWaba === false &&
+                $manualRevokeRespected === true &&
+                $fallbackNoRowAdminOk === true &&
+                $fallbackNoRowOperBlocked === true &&
+                $reSeededAdminOk === true &&
+                $reSeededOperBlocked === true &&
+                strpos($gestRolesSrcW4, "\$mod_key === 'waba_ordenes'") !== false &&
+                strpos($authSrcOt5, "\$modulo === 'waba_ordenes'") !== false
+            );
+
+            // [WABA4-03] Coherencia de contadores Mensajes Totales >= Entregados y 0 doble conteo entre Tabla A y Tabla B (caso residual vol=125, gra=125, pag=0)
+            $ordSynMinusRaw = $con->query("SELECT * FROM waba_ordenes_cobro WHERE id = $idOrdSynMinus")->fetch_assoc();
+            $detSynMinusRaw = [];
+            $rSynM = $con->query("SELECT * FROM waba_ordenes_detalles WHERE id_orden = $idOrdSynMinus ORDER BY id ASC");
+            while ($rSynM && ($rmS = $rSynM->fetch_assoc())) { $detSynMinusRaw[] = $rmS; }
+            $vmSynMinus = starfi_prepare_waba_order_view_model($ordSynMinusRaw, ['id' => 9957, 'nombre_sede' => 'QA 9957'], [], ['nombre_comercial' => 'QA 9957'], $detSynMinusRaw);
+            $tabASynMinusQty = 0;
+            foreach (($vmSynMinus['items_pagados'] ?? []) as $itSmA) { $tabASynMinusQty += intval($itSmA['pagados'] ?? 0); }
+            $tabBSynMinusQty = 0;
+            foreach (($vmSynMinus['items_gratuitos'] ?? []) as $itSmB) { $tabBSynMinusQty += intval($itSmB['gratuitos'] ?? 0); }
+
+            qa_check("[WABA4-03] Coherencia matemática Mensajes Totales >= Entregados == Gratuitos + Facturables en UI/PDF y 0 doble conteo entre Tabla A y Tabla B (753 + 175 = 928, sin duplicar 125 gratuitos)",
+                empty($counterViolations) &&
+                intval($vmSynPlus['mensajes_totales_ord'] ?? 0) === 2777 &&
+                intval($vmSynPlus['tot_entregados'] ?? 0) === 2777 &&
+                intval($vmSynMinus['mensajes_totales_ord'] ?? 0) === 928 &&
+                intval($vmSynMinus['tot_entregados'] ?? 0) === 928 &&
+                $tabASynMinusQty === 753 &&
+                $tabBSynMinusQty === 175 &&
+                ($tabASynMinusQty + $tabBSynMinusQty) === 928,
+                implode(', ', $counterViolations)
+            );
+
+            // [WABA4-04] Los 16 controles <select> (5 en waba_ordenes.php + 11 en modals_waba_ordenes.php) declaran autocomplete="off"
+            $requiredSelectIdsW4 = [
+                'waba_ordenes.php' => ['filter_sede', 'filter_estado', 'filter_pago_sede', 'filter_pago_metodo', 'filter_pago_estado'],
+                'modals_waba_ordenes.php' => [
+                    'pago_metodo', 'pago_banco_emisor', 'pago_estado_destino', 'selCicloMoraSede',
+                    'ordCfgCicloCorte', 'ordCfgTipoTarifa', 'ordCfgPrefNotif', 'cons_sel_sede',
+                    'cons_metodo', 'cons_banco', 'cons_estado_destino'
+                ],
+            ];
+            $missingSelectIdsW4 = [];
+            foreach ($requiredSelectIdsW4 as $fSelName => $selIdList) {
+                $fSelSrc = ($fSelName === 'waba_ordenes.php') ? $wabaViewSrcOt4 : $wabaModSrcOt4;
+                foreach ($selIdList as $sidReq) {
+                    if (
+                        !preg_match('/<select\b[^>]*\bid="' . preg_quote($sidReq, '/') . '"[^>]*\bautocomplete="off"/i', $fSelSrc) &&
+                        !preg_match('/<select\b[^>]*\bautocomplete="off"[^>]*\bid="' . preg_quote($sidReq, '/') . '"/i', $fSelSrc)
+                    ) {
+                        $missingSelectIdsW4[] = $fSelName . '#' . $sidReq;
+                    }
+                }
+            }
+
+            qa_check("[WABA4-04] Los 16 controles <select> (5 en waba_ordenes.php y 11 en modals_waba_ordenes.php) y el 100% de <input>/<textarea> declaran autocomplete=\"off\" explícito",
+                empty($missingSelectIdsW4) && empty($missingAutoWaba),
+                implode(', ', array_merge($missingSelectIdsW4, $missingAutoWaba))
+            );
+
+            // [WABA4-05] Rótulos contextuales de Cliente/Sede en index.php y sidebar ('Mis Facturas WABA') y 0 jerga interna MASTER en documentos/timeline de cliente
+            $indexSrcW4 = (string)file_get_contents($root . '/index.php');
+            $forbiddenMasterJargonPdf = '/(VERIFICACIÓN MASTER|REVISIÓN MASTER|AUDITORÍA MASTER|Observación MASTER|Rechazo MASTER|Dictamen MASTER)/u';
+
+            qa_check("[WABA4-05] Rótulos contextuales orientados al Cliente/Sede en Dashboard ('Mis Facturas y Estado de Cuenta'), Sidebar ('Mis Facturas WABA') y 0 jerga interna MASTER en JS, modales cliente y PDFs",
+                strpos($indexSrcW4, 'Mis Facturas y Estado de Cuenta') !== false &&
+                strpos($indexSrcW4, 'Ver Estado de Cuenta') !== false &&
+                strpos($authSrcOt5, "'Mis Facturas WABA'") !== false &&
+                strpos($wabaJsSrcOt4, 'Observación de Tesorería:') !== false &&
+                strpos($wabaJsSrcOt4, 'Observación MASTER:') === false &&
+                !preg_match($forbiddenMasterJargonPdf, $impSrcOt4) &&
+                !preg_match('/(Motivo registrado por MASTER|Rechazo MASTER)/u', $clientModalsDomHtml)
             );
         } finally {
             if (is_file($tmpFakeMimeFile)) {

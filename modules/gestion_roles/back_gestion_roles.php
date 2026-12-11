@@ -86,7 +86,7 @@ try {
                             if ($res_p && ($row_p = $res_p->fetch_assoc())) {
                                 $status = (int)$row_p['permitido'];
                             } elseif ($stmt_ins) {
-                                $def_perm = ($mod_key === 'manuales' && ($role_name_upper === 'ADMINISTRADOR' || $role_name_upper === 'ADMIN')) ? 1 : 0;
+                                $def_perm = (($mod_key === 'manuales' || $mod_key === 'waba_ordenes') && ($role_name_upper === 'ADMINISTRADOR' || $role_name_upper === 'ADMIN')) ? 1 : 0;
                                 $status = $def_perm;
                                 $stmt_ins->bind_param("isi", $role_id, $mod_key, $def_perm);
                                 if (@$stmt_ins->execute()) {
