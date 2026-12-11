@@ -922,9 +922,12 @@ class WabaBillingGuardService {
             }
 
             $colsOrd = self::getTableColumns($con, 'SHOW COLUMNS FROM `waba_ordenes_cobro`');
-            $montoExpr = isset($colsOrd['monto_total'])
+            $montoBaseExpr = isset($colsOrd['monto_total'])
                 ? 'COALESCE(monto_total, 0)'
                 : (isset($colsOrd['monto_total_usd']) ? 'COALESCE(monto_total_usd, 0)' : '0');
+            $montoExpr = isset($colsOrd['monto_abonado_usd'])
+                ? "GREATEST(0, ({$montoBaseExpr}) - COALESCE(monto_abonado_usd, 0))"
+                : $montoBaseExpr;
             $codExpr = isset($colsOrd['codigo_orden'])
                 ? "COALESCE(NULLIF(codigo_orden, ''), CONCAT('#', id))"
                 : "CONCAT('#', id)";

@@ -4,7 +4,8 @@
 - **Rama de Trabajo:** `development` (aislamiento estricto; `0` toques a `main`)
 - **Responsable Único:** Ronald
 - **Normativa Aplicada:** `QA-STD-GLOBAL-2.1` + Protocolo Fiscal `VES-First` (`docs/CUADRE_FISCAL_VES_FIRST.md`)
-- **Resultado Suite QA en Frío (sin `.env` en disco):** **`152 / 152 CONTROLES APROBADOS` (`EXIT_CODE = 0`, `Zero-Footprint 100%`)**
+- **Remediación Forense Integrada:** `OT-QA-CRM-2026-1210-11` (Expediente `#119`: cierre al `100%` de `QA-BUG-CRM9-01` .. `QA-BUG-CRM9-05`)
+- **Resultado Suite QA en Frío (sin `.env` en disco):** **`157 / 157 CONTROLES APROBADOS` (`EXIT_CODE = 0`, `Zero-Footprint 100%`)**
 
 ---
 

@@ -178,7 +178,9 @@ if (!class_exists('StarfiOrdenWabaPDF')) {
         public $sedeLabel = '';
         public $docTitle = '';
         public $docCode = '';
+        public $fechaEmisionLabel = 'Emisión';
         public $fechaEmision = '';
+        public $fechaSecundariaLabel = 'Vence';
         public $fechaVencimiento = '';
         public $estadoTexto = '';
         public $estadoRgb = [214, 158, 46];
@@ -261,7 +263,9 @@ if (!class_exists('StarfiOrdenWabaPDF')) {
             $this->SetX($rightBoxX + 3);
             $this->SetFont('helvetica', '', 8);
             $this->SetTextColor(71, 85, 105);
-            $this->Cell($rightBoxW - 6, 4, starfi_pdf_txt('Emisión: ' . $this->fechaEmision . '  |  Vence: ' . $this->fechaVencimiento), 0, 1, 'R');
+            $lblEmi = trim((string)$this->fechaEmisionLabel) !== '' ? $this->fechaEmisionLabel : 'Emisión';
+            $lblSec = trim((string)$this->fechaSecundariaLabel) !== '' ? $this->fechaSecundariaLabel : 'Vence';
+            $this->Cell($rightBoxW - 6, 4, starfi_pdf_txt($lblEmi . ': ' . $this->fechaEmision . '  |  ' . $lblSec . ': ' . $this->fechaVencimiento), 0, 1, 'R');
 
             $this->SetX($rightBoxX + 3);
             $this->SetFont('helvetica', 'B', 8.2);
@@ -533,6 +537,19 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
         $atencion_lbl    = trim((string)($sede['gerente_nombre'] ?? '')) ?: 'Administración';
         $correo_sede_lbl = trim((string)($sede['gerente_email'] ?? ($sede['correo_notificaciones'] ?? ($sede['email'] ?? '')))) ?: ($cliente_correo ?: 'No registrado');
 
+        $totalRound = round($total, 2);
+        $abonadoRawVm = isset($o['monto_abonado_usd']) ? floatval($o['monto_abonado_usd']) : 0.0;
+        if ($estado_orden === 'PAGADO') {
+            $monto_abonado_vm   = $totalRound;
+            $saldo_pendiente_vm = 0.00;
+        } else {
+            $monto_abonado_vm   = round(max(0.0, min($totalRound, $abonadoRawVm)), 2);
+            $saldo_pendiente_vm = round(max(0.0, $totalRound - $monto_abonado_vm), 2);
+        }
+        if ($estado_orden === 'PENDIENTE' && $monto_abonado_vm > 0.009) {
+            $texto_estado = 'ABONADA PARCIAL (RESTA $' . number_format($saldo_pendiente_vm, 2) . ')';
+        }
+
         return [
             'id_orden'                 => $id_orden,
             'id_sede_orden'            => $id_sede_orden,
@@ -555,6 +572,8 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
             'subtotal'                 => $subtotal,
             'impuesto'                 => $impuesto,
             'total'                    => $total,
+            'monto_abonado_usd'        => $monto_abonado_vm,
+            'saldo_pendiente_usd'      => $saldo_pendiente_vm,
             'metodo_pago'              => trim((string)($o['metodo_pago'] ?? '')),
             'referencia_pago'          => trim((string)($o['referencia_pago'] ?? '')),
             'fecha_pago'               => !empty($o['fecha_pago']) ? date('Y-m-d', strtotime((string)$o['fecha_pago'])) : 'N/A',
@@ -758,31 +777,57 @@ if (!function_exists('starfi_create_waba_order_fpdf')) {
             }
         }
 
-        // 4. Cuadro de Totales Finales
+        // 4. Cuadro de Totales Finales (con desglose de Abonos Parciales Verificados y Saldo Pendiente cuando aplica)
         $pdf->Ln(4);
-        $totX = $pdf->GetPageWidth() - 12 - 78;
+        $totW = 84;
+        $lblW = 50;
+        $valW = 34;
+        $totX = $pdf->GetPageWidth() - 12 - $totW;
+        $abonadoVm = floatval($vm['monto_abonado_usd'] ?? 0);
+        $saldoVm   = floatval($vm['saldo_pendiente_usd'] ?? $vm['total']);
+        $esAbonoParcial = ($abonadoVm > 0.009 && $vm['estado_orden'] !== 'PAGADO');
+
         $pdf->SetX($totX);
         $pdf->SetFont('helvetica', '', 8.5);
         $pdf->SetTextColor(71, 85, 105);
         $pdf->SetDrawColor(226, 232, 240);
-        $pdf->Cell(46, 5.5, starfi_pdf_txt('Subtotal Servicios WABA:'), 'LTB', 0, 'L');
-        $pdf->Cell(32, 5.5, '$' . number_format($vm['subtotal'], 2), 'RTB', 1, 'R');
+        $pdf->Cell($lblW, 5.5, starfi_pdf_txt('Subtotal Servicios WABA:'), 'LTB', 0, 'L');
+        $pdf->Cell($valW, 5.5, '$' . number_format($vm['subtotal'], 2), 'RTB', 1, 'R');
 
         $pdf->SetX($totX);
-        $pdf->Cell(46, 5.5, starfi_pdf_txt('Impuestos Aplicables (0%):'), 'LB', 0, 'L');
-        $pdf->Cell(32, 5.5, '$' . number_format($vm['impuesto'], 2), 'RB', 1, 'R');
+        $pdf->Cell($lblW, 5.5, starfi_pdf_txt('Impuestos Aplicables (0%):'), 'LB', 0, 'L');
+        $pdf->Cell($valW, 5.5, '$' . number_format($vm['impuesto'], 2), 'RB', 1, 'R');
 
         $pdf->SetX($totX);
         $pdf->SetFillColor(237, 242, 247);
-        $pdf->SetFont('helvetica', 'B', 10);
+        $pdf->SetFont('helvetica', 'B', 9.6);
         $pdf->SetTextColor(15, 23, 42);
-        $pdf->Cell(46, 7.5, starfi_pdf_txt('TOTAL FINAL (USD):'), 1, 0, 'L', true);
-        $pdf->SetTextColor(232, 91, 20);
-        $pdf->Cell(32, 7.5, '$' . number_format($vm['total'], 2) . ' USD', 1, 1, 'R', true);
+        $pdf->Cell($lblW, 7.0, starfi_pdf_txt('TOTAL FINAL (USD):'), 1, 0, 'L', true);
+        $pdf->SetTextColor($esAbonoParcial ? 30 : 232, $esAbonoParcial ? 41 : 91, $esAbonoParcial ? 59 : 20);
+        $pdf->Cell($valW, 7.0, '$' . number_format($vm['total'], 2) . ' USD', 1, 1, 'R', true);
 
-        // 5. Bloque de Constancia de Pago / Comprobante o Instrucciones de Pago
+        if ($esAbonoParcial) {
+            $pdf->SetX($totX);
+            $pdf->SetFillColor(240, 253, 244);
+            $pdf->SetDrawColor(187, 247, 208);
+            $pdf->SetFont('helvetica', 'B', 8.5);
+            $pdf->SetTextColor(22, 101, 52);
+            $pdf->Cell($lblW, 6.0, starfi_pdf_txt('Abonos Verificados:'), 1, 0, 'L', true);
+            $pdf->Cell($valW, 6.0, '-$' . number_format($abonadoVm, 2) . ' USD', 1, 1, 'R', true);
+
+            $pdf->SetX($totX);
+            $pdf->SetFillColor(255, 247, 237);
+            $pdf->SetDrawColor(253, 186, 116);
+            $pdf->SetFont('helvetica', 'B', 9.6);
+            $pdf->SetTextColor(194, 65, 12);
+            $pdf->Cell($lblW, 7.2, starfi_pdf_txt('SALDO PENDIENTE (USD):'), 1, 0, 'L', true);
+            $pdf->SetTextColor(232, 91, 20);
+            $pdf->Cell($valW, 7.2, '$' . number_format($saldoVm, 2) . ' USD', 1, 1, 'R', true);
+        }
+
+        // 5. Bloque de Constancia de Pago / Abono Parcial Verificado / Reporte en Revisión o Instrucciones de Pago
         $pdf->Ln(5);
-        $hasPaymentInfo = ($vm['metodo_pago'] !== '' || $vm['estado_orden'] === 'PAGADO' || $vm['estado_orden'] === 'EN_REVISION');
+        $hasPaymentInfo = ($vm['estado_orden'] === 'PAGADO' || $vm['estado_orden'] === 'EN_REVISION' || $esAbonoParcial);
 
         if ($hasPaymentInfo) {
             $neededH = ($compImgResolved['path'] !== '') ? 42 : 28;
@@ -796,11 +841,16 @@ if (!function_exists('starfi_create_waba_order_fpdf')) {
                 $pdf->SetDrawColor(22, 163, 74);
                 $hdrRgb = [22, 101, 52];
                 $hdrTitle = 'CONSTANCIA DE PAGO REGISTRADO Y VERIFICADO';
-            } else {
+            } elseif ($vm['estado_orden'] === 'EN_REVISION') {
                 $pdf->SetFillColor(240, 249, 255);
                 $pdf->SetDrawColor(2, 132, 199);
                 $hdrRgb = [3, 105, 161];
                 $hdrTitle = 'REPORTE DE PAGO (PENDIENTE POR VERIFICACIÓN MASTER)';
+            } else {
+                $pdf->SetFillColor(240, 253, 244);
+                $pdf->SetDrawColor(22, 163, 74);
+                $hdrRgb = [22, 101, 52];
+                $hdrTitle = 'CONSTANCIA DE ABONO PARCIAL VERIFICADO (SALDO PENDIENTE: $' . number_format($saldoVm, 2) . ' USD)';
             }
 
             $boxPayH = ($compImgResolved['path'] !== '') ? 40 : 28;
@@ -926,12 +976,19 @@ if (!function_exists('starfi_prepare_waba_payment_receipt_view_model')) {
         $fuenteTasa = trim((string)($pago['fuente_tasa'] ?? 'BCV_OFICIAL'));
         $intentoNro = max(1, intval($pago['intento_nro'] ?? 1));
 
+        $yearPagoRef = !empty($pago['fecha_pago']) && strtotime((string)$pago['fecha_pago'])
+            ? date('Y', strtotime((string)$pago['fecha_pago']))
+            : date('Y');
         $normItems = [];
         $sumUsd    = 0.00;
         $sumVes    = 0.00;
         foreach ($items as $it) {
-            $oid       = intval($it['id_orden'] ?? 0);
-            $codOrd    = !empty($it['codigo_orden']) ? (string)$it['codigo_orden'] : ('NC-' . str_pad((string)$oid, 4, '0', STR_PAD_LEFT));
+            $oid = intval($it['id_orden'] ?? 0);
+            $rawDateOrd = (string)($it['fecha_emision'] ?? ($it['orden_created_at'] ?? ($it['fecha_desde'] ?? '')));
+            $yearOrd = ($rawDateOrd !== '' && strtotime($rawDateOrd)) ? date('Y', strtotime($rawDateOrd)) : $yearPagoRef;
+            $codOrd  = !empty($it['codigo_orden'])
+                ? (string)$it['codigo_orden']
+                : ('NC-' . $yearOrd . '-' . str_pad((string)$oid, 4, '0', STR_PAD_LEFT));
             $mOrdUsd   = round(max(0.0, floatval($it['monto_orden_usd'] ?? 0)), 2);
             $mAplUsd   = round(max(0.0, floatval($it['monto_aplicado_usd'] ?? 0)), 2);
             $mAplVes   = isset($it['monto_aplicado_ves']) && floatval($it['monto_aplicado_ves']) > 0
@@ -974,7 +1031,12 @@ if (!function_exists('starfi_prepare_waba_payment_receipt_view_model')) {
 
         $cliente_nombre = trim((string)($perfil_emp['nombre_comercial'] ?? ($perfil_emp['razon_social'] ?? ($sede['nombre_sede'] ?? 'Sucursal Cliente'))));
         $cliente_razon  = trim((string)($perfil_emp['razon_social'] ?? ($sede['razon_social'] ?? ($sede['nombre_sede'] ?? $cliente_nombre))));
-        $cliente_rif    = trim((string)($perfil_emp['rif'] ?? ($sede['rif'] ?? ($sede['rif_sede'] ?? 'N/A')))) ?: 'N/A';
+        $cliente_rif_raw = trim((string)($perfil_emp['rif'] ?? ($sede['rif'] ?? ($sede['rif_sede'] ?? ($emp_base['documento_identidad'] ?? 'N/A')))));
+        if (!empty($perfil_emp['letra']) && $cliente_rif_raw !== '' && strpos($cliente_rif_raw, '-') === false) {
+            $cliente_rif = trim((string)$perfil_emp['letra']) . '-' . $cliente_rif_raw;
+        } else {
+            $cliente_rif = $cliente_rif_raw !== '' ? $cliente_rif_raw : 'N/A';
+        }
         $cliente_dir    = trim((string)($perfil_emp['direccion_fiscal'] ?? ($perfil_emp['direccion'] ?? ($sede['direccion'] ?? ''))));
         $cliente_correo = trim((string)($perfil_emp['correo_corporativo'] ?? ($perfil_emp['email'] ?? ($sede['gerente_email'] ?? ''))));
 
@@ -1053,7 +1115,7 @@ if (!function_exists('starfi_prepare_waba_payment_receipt_view_model')) {
             'fuente_tasa'           => $fuenteTasa,
             'monto_total_usd'       => $sumUsd,
             'monto_equivalente_ves' => $sumVes,
-            'monto_declarado_ves'   => ($pago['monto_declarado_ves'] !== null && floatval($pago['monto_declarado_ves']) > 0) ? round(floatval($pago['monto_declarado_ves']), 2) : null,
+            'monto_declarado_ves'   => (isset($pago['monto_declarado_ves']) && floatval($pago['monto_declarado_ves']) > 0) ? round(floatval($pago['monto_declarado_ves']), 2) : null,
             'notas_reporte'         => trim((string)($pago['notas_reporte'] ?? '')),
             'motivo_observacion'    => trim((string)($pago['motivo_observacion'] ?? '')),
             'notas_verificacion'    => trim((string)($pago['notas_verificacion'] ?? '')),
@@ -1094,7 +1156,9 @@ if (!function_exists('starfi_create_waba_payment_receipt_fpdf')) {
         $pdf->sedeLabel            = $vm['nombre_sede'];
         $pdf->docTitle             = $vm['titulo_doc'];
         $pdf->docCode              = $vm['codigo_documento'];
+        $pdf->fechaEmisionLabel    = 'Pago';
         $pdf->fechaEmision         = $vm['fecha_pago'];
+        $pdf->fechaSecundariaLabel = ($vm['fecha_verificacion'] !== '') ? 'Verificado' : 'Registro';
         $pdf->fechaVencimiento     = $vm['fecha_verificacion'] !== '' ? substr($vm['fecha_verificacion'], 0, 10) : $vm['fecha_pago'];
         $pdf->estadoTexto          = $vm['texto_estado'];
         $pdf->estadoRgb            = $vm['estado_rgb'];
@@ -1270,23 +1334,32 @@ if (!function_exists('starfi_create_waba_payment_receipt_fpdf')) {
             }
         }
 
+        // T4 (QA-BUG-CRM9-04): Posicionar cursor obligatoriamente DEBAJO del recuadro de certificación y miniatura antes del historial
+        $pdf->SetY($audY + $boxH + 4);
+
         if (count($vm['historial']) > 1) {
-            $pdf->Ln(4);
-            if ($pdf->GetY() + 20 > ($pdf->GetPageHeight() - 24)) {
+            if ($pdf->GetY() + 18 > ($pdf->GetPageHeight() - 22)) {
                 $pdf->AddPage();
             }
+            $pdf->SetX(12);
             $pdf->SetFont('helvetica', 'B', 7.8);
             $pdf->SetTextColor(51, 65, 85);
             $pdf->Cell(186, 5, starfi_pdf_txt('HISTORIAL AUDITABLE DE INTENTOS Y SUBSANACIONES:'), 0, 1, 'L');
             $pdf->SetFont('helvetica', '', 7.4);
             foreach ($vm['historial'] as $hRow) {
+                if ($pdf->GetY() + 10 > ($pdf->GetPageHeight() - 22)) {
+                    $pdf->AddPage();
+                    $pdf->SetFont('helvetica', '', 7.4);
+                    $pdf->SetTextColor(51, 65, 85);
+                }
                 $hLine = ' - Intento #' . intval($hRow['intento_nro'] ?? 1) . ' [' . ($hRow['codigo_pago'] ?? '') . ']: ' .
                          ($hRow['estado'] ?? '') . ' | ' . ($hRow['metodo_pago'] ?? '') . ' Ref: ' . ($hRow['referencia_pago'] ?? '-') .
                          ' | $' . number_format(floatval($hRow['monto_total_usd'] ?? 0), 2) . ' USD';
                 if (!empty($hRow['motivo_observacion'])) {
-                    $hLine .= ' | Obs: ' . mb_substr(preg_replace('/\s+/u', ' ', (string)$hRow['motivo_observacion']), 0, 65, 'UTF-8');
+                    $hLine .= ' | Obs: ' . trim((string)preg_replace('/\s+/u', ' ', (string)$hRow['motivo_observacion']));
                 }
-                $pdf->Cell(186, 4.2, starfi_pdf_txt($hLine), 0, 1, 'L');
+                $pdf->SetX(12);
+                $pdf->MultiCell(186, 4.0, starfi_pdf_txt($hLine), 0, 'L');
             }
         }
 
@@ -1405,7 +1478,8 @@ if (!function_exists('starfi_fetch_waba_payment_receipt_context')) {
 
         $items = [];
         $stmtIt = $con->prepare(
-            "SELECT pi.*, o.codigo_orden, o.fecha_desde, o.fecha_hasta, o.estado AS estado_orden
+            "SELECT pi.*, COALESCE(NULLIF(o.codigo_orden, ''), pi.codigo_orden) AS codigo_orden,
+                    o.fecha_desde, o.fecha_hasta, o.fecha_emision, o.estado AS estado_orden
              FROM waba_ordenes_pagos_items pi
              LEFT JOIN waba_ordenes_cobro o ON o.id = pi.id_orden
              WHERE pi.id_pago = ?
@@ -2162,6 +2236,11 @@ if ($vm['comprobante_rel'] !== '') {
     <?php endif; ?>
 
     <!-- Totales Finales -->
+    <?php
+    $htmlAbonado = floatval($vm['monto_abonado_usd'] ?? 0);
+    $htmlSaldo   = floatval($vm['saldo_pendiente_usd'] ?? $vm['total']);
+    $htmlEsAbonoParcial = ($htmlAbonado > 0.009 && $vm['estado_orden'] !== 'PAGADO');
+    ?>
     <table class="totals-table">
         <tr>
             <td>Subtotal Servicios WABA:</td>
@@ -2173,15 +2252,33 @@ if ($vm['comprobante_rel'] !== '') {
         </tr>
         <tr class="total-row">
             <td>Total Final:</td>
-            <td style="text-align: right; color: #E85B14;">$<?= number_format($vm['total'], 2) ?> USD</td>
+            <td style="text-align: right; color: <?= $htmlEsAbonoParcial ? '#1e293b' : '#E85B14' ?>;">$<?= number_format($vm['total'], 2) ?> USD</td>
         </tr>
+        <?php if ($htmlEsAbonoParcial): ?>
+        <tr style="background-color: #f0fdf4; color: #166534; font-weight: 700;">
+            <td>Abonos Verificados:</td>
+            <td style="text-align: right;">-$<?= number_format($htmlAbonado, 2) ?> USD</td>
+        </tr>
+        <tr class="total-row" style="background-color: #fff7ed;">
+            <td style="color: #c2410c;">SALDO PENDIENTE (USD):</td>
+            <td style="text-align: right; color: #E85B14;">$<?= number_format($htmlSaldo, 2) ?> USD</td>
+        </tr>
+        <?php endif; ?>
     </table>
 
-    <!-- Constancia de Pago o Instrucciones -->
-    <?php if ($vm['metodo_pago'] !== '' || $vm['estado_orden'] === 'PAGADO' || $vm['estado_orden'] === 'EN_REVISION'): ?>
-        <div class="<?= $vm['estado_orden'] === 'PAGADO' ? 'payment-receipt-box' : 'payment-review-box' ?>">
-            <strong style="color: <?= $vm['estado_orden'] === 'PAGADO' ? '#166534' : '#0369a1' ?>;">
-                <?= $vm['estado_orden'] === 'PAGADO' ? 'CONSTANCIA DE PAGO REGISTRADO Y VERIFICADO' : 'REPORTE DE PAGO (PENDIENTE POR VERIFICACIÓN MASTER)' ?>
+    <!-- Constancia de Pago / Abono Parcial Verificado / Reporte en Revisión o Instrucciones -->
+    <?php if ($vm['estado_orden'] === 'PAGADO' || $vm['estado_orden'] === 'EN_REVISION' || $htmlEsAbonoParcial): ?>
+        <?php
+        $htmlIsVerifiedBox = ($vm['estado_orden'] === 'PAGADO' || ($htmlEsAbonoParcial && $vm['estado_orden'] !== 'EN_REVISION'));
+        $htmlBoxTitle = ($vm['estado_orden'] === 'PAGADO')
+            ? 'CONSTANCIA DE PAGO REGISTRADO Y VERIFICADO'
+            : (($vm['estado_orden'] === 'EN_REVISION')
+                ? 'REPORTE DE PAGO (PENDIENTE POR VERIFICACIÓN MASTER)'
+                : ('CONSTANCIA DE ABONO PARCIAL VERIFICADO (SALDO PENDIENTE: $' . number_format($htmlSaldo, 2) . ' USD)'));
+        ?>
+        <div class="<?= $htmlIsVerifiedBox ? 'payment-receipt-box' : 'payment-review-box' ?>">
+            <strong style="color: <?= $htmlIsVerifiedBox ? '#166534' : '#0369a1' ?>;">
+                <?= htmlspecialchars($htmlBoxTitle, ENT_QUOTES, 'UTF-8') ?>
             </strong>
             <table style="width: 100%; margin-top: 6px; border-collapse: collapse;">
                 <tr>

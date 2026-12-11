@@ -686,6 +686,10 @@
                         </div>
 
                         <?php if (!empty($es_master)): ?>
+                        <div id="txAlertIntentoSubsanadoMaster" class="alert alert-secondary border small d-none mb-0">
+                            <i class="fas fa-lock me-1"></i><strong>Intento Histórico Subsanado (Inmutable):</strong>
+                            Este intento ya fue reemplazado por una subsanación posterior y permanece bloqueado contra modificaciones para impedir doble acreditación contable.
+                        </div>
                         <form id="formAuditarPagoMasterTx" class="p-3 bg-white rounded-3 border" autocomplete="off">
                             <input type="hidden" id="txMasterIdPago" value="0">
                             <label class="form-label small fw-bold text-dark" for="txtTxMotivoObservacion">

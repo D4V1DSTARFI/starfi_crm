@@ -1021,6 +1021,15 @@ $(document).ready(function () {
                 if (isMaster) {
                     $('#txMasterIdPago').val(String(pid));
                     $('#txtTxMotivoObservacion').val('');
+                    if (subId > 0) {
+                        $('#formAuditarPagoMasterTx').addClass('d-none');
+                        $('#btnTxVerificarMaster, #btnTxEnRevisionMaster, #btnTxObservarMaster').prop('disabled', true);
+                        $('#txAlertIntentoSubsanadoMaster').removeClass('d-none');
+                    } else {
+                        $('#txAlertIntentoSubsanadoMaster').addClass('d-none');
+                        $('#formAuditarPagoMasterTx').removeClass('d-none');
+                        $('#btnTxVerificarMaster, #btnTxEnRevisionMaster, #btnTxObservarMaster').prop('disabled', false);
+                    }
                 }
 
                 const $tbF = $('#tablaTxFacturasCubiertas tbody');

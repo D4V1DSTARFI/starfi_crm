@@ -268,12 +268,14 @@ function starfi_check_duplicate_waba_reference(
 }
 
 /**
- * Resuelve en servidor la Tasa Oficial BCV (USD -> VES) siguiendo el protocolo VES-First.
- * Orden de prioridad:
- * 1) Override oficial manual vigente del día en `starfi_crm.waba_tasas_bcv` (es_manual = 1).
- * 2) `starfi_thor.thor_tasas` (sincronizador central BCV del ecosistema Starfi 2.0).
- * 3) `starfi.thor_tasas` / `starfi_caja.tasa_conversion` (módulo de Caja).
- * 4) Última tasa registrada en `starfi_crm.waba_tasas_bcv` (100% Offline LAN fallback).
+ * Resuelve en servidor la Tasa Oficial BCV (USD -> VES) siguiendo el protocolo VES-First y CHK-FIS-02.
+ * Orden de resolución:
+ * 1) Override oficial manual vigente del día actual en `starfi_crm.waba_tasas_bcv` (fecha_valor = CURDATE() AND es_manual = 1).
+ * 2) Comparación objetiva de `fecha_valor` MÁS RECIENTE entre TODAS las fuentes locales disponibles:
+ *    - `starfi_caja.tasa_conversion` (`BCV_STARFI_CAJA`, prioridad 1 ante empate de fecha)
+ *    - `starfi.thor_tasas` (`BCV_STARFI_CORE`, prioridad 2 ante empate de fecha)
+ *    - `starfi_crm.waba_tasas_bcv` histórico (`BCV_MANUAL_MASTER`, prioridad 3 ante empate de fecha)
+ *    - `starfi_thor.thor_tasas` (`BCV_STARFI_THOR`, prioridad 4 ante empate de fecha)
  */
 function starfi_get_waba_bcv_rate(mysqli $con): array {
     $hoy = date('Y-m-d');
@@ -289,9 +291,9 @@ function starfi_get_waba_bcv_rate(mysqli $con): array {
                     $stMan->close();
                     return [
                         'tasa_bcv'    => round(floatval($rowM['tasa_usd_ves']), 4),
-                        'tasa_eur'    => $rowM['tasa_eur_ves'] !== null ? round(floatval($rowM['tasa_eur_ves']), 4) : null,
-                        'fecha_valor' => (string)$rowM['fecha_valor'],
-                        'fuente'      => (string)($rowM['fuente'] ?: 'BCV_MANUAL_CRM'),
+                        'tasa_eur'    => ($rowM['tasa_eur_ves'] !== null && floatval($rowM['tasa_eur_ves']) > 0) ? round(floatval($rowM['tasa_eur_ves']), 4) : null,
+                        'fecha_valor' => substr((string)$rowM['fecha_valor'], 0, 10) ?: $hoy,
+                        'fuente'      => (string)($rowM['fuente'] ?: 'BCV_MANUAL_MASTER'),
                     ];
                 }
             }
@@ -299,28 +301,42 @@ function starfi_get_waba_bcv_rate(mysqli $con): array {
         }
     }
 
-    $externalQueries = [
-        'BCV_STARFI_THOR' => "SELECT tasa_dolar AS tasa_usd, tasa_euro AS tasa_eur, fecha_valor FROM `starfi_thor`.`thor_tasas` WHERE tasa_dolar > 0 ORDER BY fecha_valor DESC, id DESC LIMIT 1",
-        'BCV_STARFI_CORE' => "SELECT tasa_dolar AS tasa_usd, tasa_euro AS tasa_eur, fecha_valor FROM `starfi`.`thor_tasas` WHERE tasa_dolar > 0 ORDER BY fecha_valor DESC, id DESC LIMIT 1",
-        'BCV_STARFI_CAJA' => "SELECT tc.tasa AS tasa_usd, NULL AS tasa_eur, tc.fecha AS fecha_valor FROM `starfi_caja`.`tasa_conversion` tc INNER JOIN `starfi_caja`.`cat_moneda` cm ON cm.id = tc.id_moneda WHERE UPPER(TRIM(cm.codigo)) IN ('USD', 'DOLAR') AND tc.tasa > 0 ORDER BY tc.fecha DESC, tc.id DESC LIMIT 1",
+    $candidates = [];
+    $candidateSources = [
+        [
+            'fuente'   => 'BCV_STARFI_CAJA',
+            'priority' => 1,
+            'sql'      => "SELECT tc.tasa AS tasa_usd, NULL AS tasa_eur, tc.fecha AS fecha_valor FROM `starfi_caja`.`tasa_conversion` tc INNER JOIN `starfi_caja`.`cat_moneda` cm ON cm.id = tc.id_moneda WHERE UPPER(TRIM(cm.codigo)) IN ('USD', 'DOLAR') AND tc.tasa > 0 ORDER BY tc.fecha DESC, tc.id DESC LIMIT 1",
+        ],
+        [
+            'fuente'   => 'BCV_STARFI_CORE',
+            'priority' => 2,
+            'sql'      => "SELECT tasa_dolar AS tasa_usd, tasa_euro AS tasa_eur, fecha_valor FROM `starfi`.`thor_tasas` WHERE tasa_dolar > 0 ORDER BY fecha_valor DESC, id DESC LIMIT 1",
+        ],
+        [
+            'fuente'   => 'BCV_STARFI_THOR',
+            'priority' => 4,
+            'sql'      => "SELECT tasa_dolar AS tasa_usd, tasa_euro AS tasa_eur, fecha_valor FROM `starfi_thor`.`thor_tasas` WHERE tasa_dolar > 0 ORDER BY fecha_valor DESC, id DESC LIMIT 1",
+        ],
     ];
 
-    foreach ($externalQueries as $sourceName => $sqlExt) {
-        $stExt = @$con->prepare($sqlExt);
+    foreach ($candidateSources as $srcCfg) {
+        $stExt = @$con->prepare($srcCfg['sql']);
         if ($stExt) {
             if (@$stExt->execute()) {
                 $rExt = $stExt->get_result();
                 if ($rExt && ($rowExt = $rExt->fetch_assoc())) {
                     $tUsd = round(floatval($rowExt['tasa_usd'] ?? 0), 4);
                     $tEur = ($rowExt['tasa_eur'] !== null && floatval($rowExt['tasa_eur']) > 0) ? round(floatval($rowExt['tasa_eur']), 4) : null;
-                    $fVal = substr((string)($rowExt['fecha_valor'] ?? $hoy), 0, 10) ?: $hoy;
-                    $stExt->close();
+                    $fRaw = substr(trim((string)($rowExt['fecha_valor'] ?? '')), 0, 10);
+                    $fVal = (preg_match('/^\d{4}-\d{2}-\d{2}$/', $fRaw)) ? $fRaw : '1970-01-01';
                     if ($tUsd > 0) {
-                        return [
+                        $candidates[] = [
                             'tasa_bcv'    => $tUsd,
                             'tasa_eur'    => $tEur,
                             'fecha_valor' => $fVal,
-                            'fuente'      => $sourceName,
+                            'fuente'      => $srcCfg['fuente'],
+                            'priority'    => $srcCfg['priority'],
                         ];
                     }
                 }
@@ -335,17 +351,49 @@ function starfi_get_waba_bcv_rate(mysqli $con): array {
             if (@$stLoc->execute()) {
                 $rL = $stLoc->get_result();
                 if ($rL && ($rowL = $rL->fetch_assoc())) {
-                    $stLoc->close();
-                    return [
-                        'tasa_bcv'    => round(floatval($rowL['tasa_usd_ves']), 4),
-                        'tasa_eur'    => $rowL['tasa_eur_ves'] !== null ? round(floatval($rowL['tasa_eur_ves']), 4) : null,
-                        'fecha_valor' => (string)$rowL['fecha_valor'],
-                        'fuente'      => (string)($rowL['fuente'] ?: 'BCV_LOCAL_CRM'),
-                    ];
+                    $tUsdL = round(floatval($rowL['tasa_usd_ves']), 4);
+                    $tEurL = ($rowL['tasa_eur_ves'] !== null && floatval($rowL['tasa_eur_ves']) > 0) ? round(floatval($rowL['tasa_eur_ves']), 4) : null;
+                    $fRawL = substr(trim((string)($rowL['fecha_valor'] ?? '')), 0, 10);
+                    $fValL = (preg_match('/^\d{4}-\d{2}-\d{2}$/', $fRawL)) ? $fRawL : '1970-01-01';
+                    if ($tUsdL > 0) {
+                        $candidates[] = [
+                            'tasa_bcv'    => $tUsdL,
+                            'tasa_eur'    => $tEurL,
+                            'fecha_valor' => $fValL,
+                            'fuente'      => (string)($rowL['fuente'] ?: 'BCV_MANUAL_MASTER'),
+                            'priority'    => 3,
+                        ];
+                    }
                 }
             }
             $stLoc->close();
         }
+    }
+
+    if (!empty($candidates)) {
+        usort($candidates, static function (array $a, array $b): int {
+            $cmpDate = strcmp($b['fecha_valor'], $a['fecha_valor']);
+            if ($cmpDate !== 0) {
+                return $cmpDate;
+            }
+            return ($a['priority'] <=> $b['priority']);
+        });
+
+        $best = $candidates[0];
+        if ($best['tasa_eur'] === null) {
+            foreach ($candidates as $cEur) {
+                if ($cEur['tasa_eur'] !== null && $cEur['fecha_valor'] === $best['fecha_valor']) {
+                    $best['tasa_eur'] = $cEur['tasa_eur'];
+                    break;
+                }
+            }
+        }
+        return [
+            'tasa_bcv'    => $best['tasa_bcv'],
+            'tasa_eur'    => $best['tasa_eur'],
+            'fecha_valor' => $best['fecha_valor'] !== '1970-01-01' ? $best['fecha_valor'] : $hoy,
+            'fuente'      => $best['fuente'],
+        ];
     }
 
     return [
@@ -437,12 +485,12 @@ function ensureWabaBillingSchema($con) {
     if (function_exists('starfi_tx_is_active') && starfi_tx_is_active($con)) {
         return;
     }
-    if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['waba_schema_v5_ready'])) {
+    if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['waba_schema_v6_ready'])) {
         return;
     }
 
     $dbHash = function_exists('starfi_db_schema_hash') ? starfi_db_schema_hash($con) : 'default';
-    $flag = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_waba_schema_v5_' . $dbHash . '.flag';
+    $flag = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_waba_schema_v6_' . $dbHash . '.flag';
     if (@file_exists($flag) && (time() - @filemtime($flag)) < 86400) {
         $colsChk    = starfi_waba_table_columns($con, 'waba_ordenes_cobro');
         $colsPagChk = starfi_waba_table_columns($con, 'waba_ordenes_pagos');
@@ -455,7 +503,7 @@ function ensureWabaBillingSchema($con) {
             isset($colsBcvChk['tasa_usd_ves'])
         ) {
             if (session_status() === PHP_SESSION_ACTIVE) {
-                $_SESSION['waba_schema_v5_ready'] = true;
+                $_SESSION['waba_schema_v6_ready'] = true;
             }
             return;
         }
@@ -644,13 +692,14 @@ function ensureWabaBillingSchema($con) {
 
     @file_put_contents($flag, date('Y-m-d H:i:s'));
     if (session_status() === PHP_SESSION_ACTIVE) {
-        $_SESSION['waba_schema_v5_ready'] = true;
+        $_SESSION['waba_schema_v6_ready'] = true;
     }
 }
 
 /**
  * Espeja de forma idempotente en `waba_ordenes_pagos` + `waba_ordenes_pagos_items`
  * cualquier orden histórica en estado EN_REVISION o PAGADO que aún no posea registro en la bandeja de pagos,
+ * y alinea filas `PAG-HIST-*` que hubiesen quedado con una tasa BCV vencida de `BCV_STARFI_THOR`,
  * sin alterar filas existentes de `waba_ordenes_cobro` ni generar entradas en `auditoria_sistema`.
  */
 function starfi_backfill_legacy_waba_payments(mysqli $con): void {
@@ -666,6 +715,35 @@ function starfi_backfill_legacy_waba_payments(mysqli $con): void {
     $bcvInfo = starfi_get_waba_bcv_rate($con);
     $tasaRef = floatval($bcvInfo['tasa_bcv'] ?? 1.0);
     $fuenteRef = (string)($bcvInfo['fuente'] ?? 'BCV_HISTORICO');
+
+    // Alinear filas espejo PAG-HIST-* previas que hubieran tomado tasa obsoleta (sin monto Bs declarado explícito)
+    if ($tasaRef > 0) {
+        $stUpHistP = @$con->prepare(
+            "UPDATE waba_ordenes_pagos
+             SET tasa_bcv = ?, fuente_tasa = ?, monto_equivalente_ves = ROUND(monto_total_usd * ?, 2)
+             WHERE codigo_pago LIKE 'PAG-HIST-%'
+               AND monto_declarado_ves IS NULL
+               AND ABS(tasa_bcv - ?) > 0.0001"
+        );
+        if ($stUpHistP) {
+            $stUpHistP->bind_param("dsdd", $tasaRef, $fuenteRef, $tasaRef, $tasaRef);
+            @$stUpHistP->execute();
+            $stUpHistP->close();
+        }
+        $stUpHistIt = @$con->prepare(
+            "UPDATE waba_ordenes_pagos_items pi
+             INNER JOIN waba_ordenes_pagos p ON p.id = pi.id_pago
+             SET pi.tasa_bcv = ?, pi.monto_aplicado_ves = ROUND(pi.monto_aplicado_usd * ?, 2)
+             WHERE p.codigo_pago LIKE 'PAG-HIST-%'
+               AND p.monto_declarado_ves IS NULL
+               AND ABS(pi.tasa_bcv - ?) > 0.0001"
+        );
+        if ($stUpHistIt) {
+            $stUpHistIt->bind_param("ddd", $tasaRef, $tasaRef, $tasaRef);
+            @$stUpHistIt->execute();
+            $stUpHistIt->close();
+        }
+    }
 
     $sqlMissing = "SELECT o.*
                    FROM waba_ordenes_cobro o
@@ -927,6 +1005,10 @@ function starfi_sync_order_from_payments(mysqli $con, int $idOrden, ?int $prefer
     } elseif ($openPagoRow !== null) {
         $nuevoEstado = 'EN_REVISION';
         $activeMeta = $openPagoRow;
+    } elseif ($abonadoFinal > 0.001 && $lastVerifRow !== null) {
+        // Orden PENDIENTE con abono parcial ya VERIFICADO: reflejar metadatos del último abono conciliado
+        $nuevoEstado = 'PENDIENTE';
+        $activeMeta = $lastVerifRow;
     } else {
         $nuevoEstado = 'PENDIENTE';
         $activeMeta = null;
@@ -1001,9 +1083,23 @@ function starfi_sync_order_from_payments(mysqli $con, int $idOrden, ?int $prefer
             }
         }
     } else {
-        // Sin pago abierto ni total cubierto (ej. rechazado/observado o abono parcial): liberar candado en waba_ordenes_cobro sin borrar historial en waba_ordenes_pagos
+        // Sin pago abierto ni abono verificado (ej. intento observado/rechazado con $0.00 verificado): limpiar metadatos transitorios en waba_ordenes_cobro sin borrar historial en waba_ordenes_pagos
         if ($abonadoFinal <= 0.001) {
+            $setParts[] = "`metodo_pago` = NULL";
             $setParts[] = "`referencia_pago` = NULL";
+            $setParts[] = "`fecha_pago` = NULL";
+            if (isset($colsOrd['comprobante_ruta'])) {
+                $setParts[] = "`comprobante_ruta` = NULL";
+            }
+            if (isset($colsOrd['comprobante_path'])) {
+                $setParts[] = "`comprobante_path` = NULL";
+            }
+            if (isset($colsOrd['notas_pago'])) {
+                $setParts[] = "`notas_pago` = NULL";
+            }
+            if (isset($colsOrd['observaciones_pago'])) {
+                $setParts[] = "`observaciones_pago` = NULL";
+            }
         }
         if (isset($colsOrd['verificado_por'])) {
             $setParts[] = "`verificado_por` = NULL";
@@ -1227,6 +1323,20 @@ function starfi_register_waba_payment_tx(
             throw new RuntimeException('No se pudo preparar bloqueo de órdenes.');
         }
 
+        $stLockItemsAct = $con->prepare(
+            "SELECT p.id, p.estado, pi.monto_aplicado_usd
+             FROM waba_ordenes_pagos_items pi
+             INNER JOIN waba_ordenes_pagos p ON p.id = pi.id_pago
+             WHERE pi.id_orden = ?
+               AND p.id != ?
+               AND p.estado IN ('REPORTADO', 'EN_REVISION', 'VERIFICADO')
+             FOR UPDATE"
+        );
+        if (!$stLockItemsAct) {
+            $stLockOrd->close();
+            throw new RuntimeException('No se pudo preparar bloqueo de saldos comprometidos.');
+        }
+
         $allowZeroSingle = (count($specsById) === 1);
         foreach ($specsById as $oid => $reqUsd) {
             $stLockOrd->bind_param("i", $oid);
@@ -1234,6 +1344,7 @@ function starfi_register_waba_payment_tx(
             $rLo = $stLockOrd->get_result();
             $ordRow = ($rLo && $rLo->num_rows > 0) ? $rLo->fetch_assoc() : null;
             if (!$ordRow) {
+                $stLockItemsAct->close();
                 $stLockOrd->close();
                 $rollbackTx();
                 return ['status' => 'error', 'message' => "La orden #$oid especificada no existe."];
@@ -1242,6 +1353,7 @@ function starfi_register_waba_payment_tx(
             $ordSede = intval($normOrd['id_sede'] ?? 0);
 
             if (!$esMaster && $ordSede !== $idSedeAgente) {
+                $stLockItemsAct->close();
                 $stLockOrd->close();
                 $rollbackTx();
                 return ['status' => 'error', 'message' => 'No tiene permiso para reportar pagos de otra sede.'];
@@ -1249,6 +1361,7 @@ function starfi_register_waba_payment_tx(
             if ($sedePago === 0) {
                 $sedePago = $ordSede;
             } elseif ($sedePago !== $ordSede) {
+                $stLockItemsAct->close();
                 $stLockOrd->close();
                 $rollbackTx();
                 return ['status' => 'error', 'message' => 'Todas las facturas de un pago consolidado deben pertenecer a la misma sede.'];
@@ -1256,37 +1369,71 @@ function starfi_register_waba_payment_tx(
 
             $estOrd = strtoupper(trim((string)($normOrd['estado'] ?? 'PENDIENTE')));
             if (in_array($estOrd, ['PAGADO', 'ANULADA', 'ANULADO', 'FUSIONADO', 'FUSIONADA'], true)) {
+                $stLockItemsAct->close();
                 $stLockOrd->close();
                 $rollbackTx();
                 return ['status' => 'error', 'message' => "La orden #$oid ya se encuentra en estado $estOrd y no admite nuevos cargos."];
             }
-            if ($estOrd === 'EN_REVISION' && count($specsById) > 1) {
-                $stLockOrd->close();
-                $rollbackTx();
-                return ['status' => 'error', 'message' => "La orden #$oid ya posee un reporte en revisión."];
+
+            // Bloquear y sumar todo el saldo ya comprometido en pagos activos (REPORTADO, EN_REVISION, VERIFICADO) excluyendo $idPagoOrigen
+            $comprometidoUsd = 0.0;
+            $comprometidoCnt = 0;
+            $stLockItemsAct->bind_param("ii", $oid, $idPagoOrigen);
+            $stLockItemsAct->execute();
+            $rAct = $stLockItemsAct->get_result();
+            while ($rAct && ($rowAct = $rAct->fetch_assoc())) {
+                $comprometidoCnt++;
+                $comprometidoUsd = round($comprometidoUsd + max(0.0, floatval($rowAct['monto_aplicado_usd'] ?? 0)), 2);
             }
 
             $montoOrdUsd = round(max(0.0, floatval($normOrd['monto_total'] ?? 0)), 2);
-            $saldoPend   = round(max(0.0, floatval($normOrd['saldo_pendiente_usd'] ?? $montoOrdUsd)), 2);
-            if ($reqUsd !== null) {
-                if ($reqUsd <= 0) {
+            $saldoLibre  = round(max(0.0, $montoOrdUsd - $comprometidoUsd), 2);
+
+            if ($montoOrdUsd > 0) {
+                if ($saldoLibre <= 0.009) {
+                    $stLockItemsAct->close();
                     $stLockOrd->close();
                     $rollbackTx();
-                    return ['status' => 'error', 'message' => "El monto a abonar en la orden #$oid debe ser mayor a $0.00 USD."];
+                    return [
+                        'status'  => 'error',
+                        'code'    => 'SOBREPAGO_BLOQUEADO',
+                        'message' => "La orden #$oid ya tiene el 100% de su saldo comprometido ($" . number_format($comprometidoUsd, 2) . " USD en pagos verificados o en revisión) y no admite pagos duplicados.",
+                    ];
                 }
-                if ($saldoPend > 0 && ($reqUsd - $saldoPend) > 0.01) {
-                    $stLockOrd->close();
-                    $rollbackTx();
-                    return ['status' => 'error', 'message' => "El monto aplicado ($" . number_format($reqUsd, 2) . ") supera el saldo pendiente ($" . number_format($saldoPend, 2) . ") de la orden #$oid."];
+                if ($reqUsd !== null) {
+                    if ($reqUsd <= 0) {
+                        $stLockItemsAct->close();
+                        $stLockOrd->close();
+                        $rollbackTx();
+                        return ['status' => 'error', 'message' => "El monto a abonar en la orden #$oid debe ser mayor a $0.00 USD."];
+                    }
+                    if (($reqUsd - $saldoLibre) > 0.009) {
+                        $stLockItemsAct->close();
+                        $stLockOrd->close();
+                        $rollbackTx();
+                        return [
+                            'status'  => 'error',
+                            'code'    => 'SOBREPAGO_BLOQUEADO',
+                            'message' => "El monto aplicado ($" . number_format($reqUsd, 2) . ") supera el saldo libre disponible ($" . number_format($saldoLibre, 2) . ") de la orden #$oid.",
+                        ];
+                    }
+                    $aplicarUsd = round($reqUsd, 2);
+                } else {
+                    $aplicarUsd = $saldoLibre;
                 }
-                $aplicarUsd = round($reqUsd, 2);
             } else {
-                $aplicarUsd = $saldoPend;
-                if ($aplicarUsd <= 0 && !$allowZeroSingle) {
+                // Órdenes de monto $0.00 (fixtures unitarios): solo admiten un único reporte 1:1 cuando no están ya en revisión
+                if (!$allowZeroSingle || $comprometidoCnt > 0 || $estOrd === 'EN_REVISION') {
+                    $stLockItemsAct->close();
                     $stLockOrd->close();
                     $rollbackTx();
-                    return ['status' => 'error', 'message' => "La orden #$oid no posee saldo pendiente por cobrar."];
+                    return [
+                        'status'  => 'error',
+                        'code'    => 'SOBREPAGO_BLOQUEADO',
+                        'message' => "La orden #$oid ya posee un reporte activo en revisión o no posee saldo pendiente.",
+                    ];
                 }
+                $aplicarUsd = 0.00;
             }
 
             $codOrd = !empty($normOrd['codigo_orden'])
@@ -1303,6 +1450,7 @@ function starfi_register_waba_payment_tx(
                 'monto_aplicado_usd' => $aplicarUsd,
             ];
         }
+        $stLockItemsAct->close();
         $stLockOrd->close();
 
         $allOrderIds  = array_keys($lockedOrders);
@@ -1369,9 +1517,9 @@ function starfi_register_waba_payment_tx(
             }
         }
 
-        // Si es re-edición 1:1 de una orden en EN_REVISION que ya tiene un pago REPORTADO/EN_REVISION (no rechazado), actualizar ese mismo borrador abierto;
-        // si proviene de OBSERVADO_RECHAZADO o orden PENDIENTE, SIEMPRE inserta una nueva fila preservando el historial intacto.
-        $codigoPago   = starfi_next_waba_payment_code($con, date('Y', strtotime($fechaPagoDt)));
+        // T5 (QA-BUG-CRM9-05): Insertar código temporal único y derivar PAG-YYYY-NNNNN atómicamente desde $insert_id (0 saltos y 0 carrera en tabla vacía)
+        $yearPago     = date('Y', strtotime($fechaPagoDt));
+        $codigoTmp    = 'PAG-TMP-' . strtoupper(bin2hex(random_bytes(5)));
         $esConsol     = count($allOrderIds) > 1 ? 1 : 0;
         $cantOrdenes  = count($allOrderIds);
         $uidParam     = ($idUsuario > 0) ? $idUsuario : null;
@@ -1393,7 +1541,7 @@ function starfi_register_waba_payment_tx(
         }
         $stInsP->bind_param(
             "siiiiiissssssdsdddssissiis",
-            $codigoPago, $sedePago, $firstOrderId, $origParam, $intentoNro, $esConsol, $cantOrdenes,
+            $codigoTmp, $sedePago, $firstOrderId, $origParam, $intentoNro, $esConsol, $cantOrdenes,
             $metodoPago, $referenciaPago, $bancoEmisor, $titularEmisor, $telefonoEmisor, $fechaPagoDt,
             $tasaBcv, $fuenteTasa, $totalUsd, $totalVes, $montoDeclVes,
             $comprobanteRelPath, $comprobanteMime, $comprobanteSize, $notasReporte, $estadoPago,
@@ -1405,6 +1553,18 @@ function starfi_register_waba_payment_tx(
         }
         $idPagoNuevo = intval($stInsP->insert_id);
         $stInsP->close();
+
+        $codigoPago = 'PAG-' . $yearPago . '-' . str_pad((string)$idPagoNuevo, 5, '0', STR_PAD_LEFT);
+        $stUpCod = $con->prepare("UPDATE waba_ordenes_pagos SET codigo_pago = ? WHERE id = ?");
+        if (!$stUpCod) {
+            throw new RuntimeException('No se pudo fijar el correlativo definitivo del pago.');
+        }
+        $stUpCod->bind_param("si", $codigoPago, $idPagoNuevo);
+        if (!$stUpCod->execute()) {
+            $stUpCod->close();
+            throw new RuntimeException('Error actualizando correlativo definitivo del pago.');
+        }
+        $stUpCod->close();
 
         $stInsIt = $con->prepare(
             "INSERT INTO waba_ordenes_pagos_items
@@ -1603,22 +1763,38 @@ function starfi_verify_waba_payment_tx(
             return ['status' => 'error', 'message' => 'Registro de pago no encontrado.'];
         }
 
+        // T1 (QA-BUG-CRM9-01): Un intento histórico que ya fue subsanado es estrictamente inmutable
+        if (!empty($pago['subsanado_por_pago_id'])) {
+            $rollbackTx();
+            return [
+                'status'    => 'error',
+                'code'      => 'PAGO_YA_SUBSANADO',
+                'http_code' => 409,
+                'message'   => 'Este intento histórico ya fue subsanado por un intento posterior (#' . intval($pago['subsanado_por_pago_id']) . ') y permanece bloqueado contra cambios para evitar doble acreditación.',
+            ];
+        }
+
         $sedePago   = intval($pago['id_sede'] ?? 0);
         $codigoPago = (string)($pago['codigo_pago'] ?? ('PAG-' . $idPago));
 
-        $orderIds = [];
-        $stIt = $con->prepare("SELECT id_orden FROM waba_ordenes_pagos_items WHERE id_pago = ? ORDER BY id_orden ASC");
+        $orderIds       = [];
+        $appliedByOrder = [];
+        $stIt = $con->prepare("SELECT id_orden, monto_aplicado_usd FROM waba_ordenes_pagos_items WHERE id_pago = ? ORDER BY id_orden ASC");
         if ($stIt) {
             $stIt->bind_param("i", $idPago);
             $stIt->execute();
             $rIt = $stIt->get_result();
             while ($rIt && ($ri = $rIt->fetch_assoc())) {
-                $orderIds[] = intval($ri['id_orden']);
+                $oidItem = intval($ri['id_orden']);
+                $orderIds[] = $oidItem;
+                $appliedByOrder[$oidItem] = round(floatval($appliedByOrder[$oidItem] ?? 0) + max(0.0, floatval($ri['monto_aplicado_usd'] ?? 0)), 2);
             }
             $stIt->close();
         }
         if (empty($orderIds) && !empty($pago['id_orden_principal'])) {
-            $orderIds[] = intval($pago['id_orden_principal']);
+            $oidPrin = intval($pago['id_orden_principal']);
+            $orderIds[] = $oidPrin;
+            $appliedByOrder[$oidPrin] = round(max(0.0, floatval($pago['monto_total_usd'] ?? 0)), 2);
         }
 
         if (in_array($nuevoEstadoPago, ['VERIFICADO', 'EN_REVISION'], true)) {
@@ -1641,6 +1817,59 @@ function starfi_verify_waba_payment_tx(
                     'message'            => "No se puede verificar: la referencia ya está asociada a $dupLabel.",
                 ];
             }
+
+            // Candado anti-sobrepago al verificar (QA-BUG-CRM9-01): bloquear cada orden FOR UPDATE y validar saldo pendiente contra otros pagos VERIFICADO
+            $stLockOrdV = $con->prepare("SELECT * FROM waba_ordenes_cobro WHERE id = ? LIMIT 1 FOR UPDATE");
+            $stOtherVer = $con->prepare(
+                "SELECT COUNT(*) AS cnt_ver, COALESCE(SUM(pi.monto_aplicado_usd), 0) AS sum_ver
+                 FROM waba_ordenes_pagos_items pi
+                 INNER JOIN waba_ordenes_pagos p ON p.id = pi.id_pago
+                 WHERE pi.id_orden = ?
+                   AND p.id != ?
+                   AND p.estado = 'VERIFICADO'
+                 FOR UPDATE"
+            );
+            if (!$stLockOrdV || !$stOtherVer) {
+                if ($stLockOrdV) $stLockOrdV->close();
+                if ($stOtherVer) $stOtherVer->close();
+                throw new RuntimeException('No se pudo preparar validación anti-sobrepago en verificación.');
+            }
+            foreach ($orderIds as $oidChk) {
+                $stLockOrdV->bind_param("i", $oidChk);
+                $stLockOrdV->execute();
+                $rOrdV = $stLockOrdV->get_result();
+                $ordRowV = ($rOrdV && $rOrdV->num_rows > 0) ? $rOrdV->fetch_assoc() : null;
+                if (!$ordRowV) {
+                    $stOtherVer->close();
+                    $stLockOrdV->close();
+                    $rollbackTx();
+                    return ['status' => 'error', 'message' => "La orden #$oidChk asociada al pago ya no existe."];
+                }
+                $normOrdV     = starfi_normalize_waba_order_row($ordRowV, $con);
+                $montoOrdTotal = round(max(0.0, floatval($normOrdV['monto_total'] ?? 0)), 2);
+                $esteAplicado  = round(max(0.0, floatval($appliedByOrder[$oidChk] ?? 0)), 2);
+
+                $stOtherVer->bind_param("ii", $oidChk, $idPago);
+                $stOtherVer->execute();
+                $rOv = $stOtherVer->get_result();
+                $rowOv = $rOv ? $rOv->fetch_assoc() : null;
+                $otrosVerCnt = intval($rowOv['cnt_ver'] ?? 0);
+                $otrosVerUsd = round(max(0.0, floatval($rowOv['sum_ver'] ?? 0)), 2);
+
+                if (($montoOrdTotal > 0 && (($otrosVerUsd + $esteAplicado) > ($montoOrdTotal + 0.009))) || ($montoOrdTotal <= 0 && $otrosVerCnt > 0)) {
+                    $stOtherVer->close();
+                    $stLockOrdV->close();
+                    $rollbackTx();
+                    return [
+                        'status'    => 'error',
+                        'code'      => 'SOBREPAGO_BLOQUEADO',
+                        'http_code' => 409,
+                        'message'   => "No se puede aprobar $codigoPago: la orden #$oidChk ya posee $" . number_format($otrosVerUsd, 2) . " USD verificados y aplicar $" . number_format($esteAplicado, 2) . " USD excedería su total ($" . number_format($montoOrdTotal, 2) . " USD).",
+                    ];
+                }
+            }
+            $stOtherVer->close();
+            $stLockOrdV->close();
         }
 
         $uidParam = ($idUsuario > 0) ? $idUsuario : null;
@@ -3297,6 +3526,265 @@ function emitir_orden_sede($con, $id_sede, $fecha_desde, $fecha_hasta, $orden_pe
     }
 }
 
+/**
+ * Eliminación transaccional segura de una orden WABA (T5 / QA-BUG-CRM9-05):
+ * - Bloquea `FOR UPDATE` la orden y sus pagos asociados.
+ * - Impide eliminar órdenes que posean pagos conciliados en estado `VERIFICADO` (o estado `PAGADO`).
+ * - Elimina `waba_ordenes_pagos_items` de pagos no verificados, purga cabeceras huérfanas con `0` ítems restantes
+ *   en `waba_ordenes_pagos` (liberando su referencia bancaria y comprobante físico exclusivo) o recalcula
+ *   `VES-First` sobre pagos consolidados que aún conserven otras órdenes.
+ */
+function starfi_delete_waba_order_tx(mysqli $con, int $id_orden, int $id_usuario_actual = 0, int $id_sede_agente = 0): array {
+    if ($id_orden <= 0) {
+        return ['status' => 'error', 'message' => 'ID de orden inválido.'];
+    }
+
+    $own_tx = !(function_exists('starfi_tx_is_active') && starfi_tx_is_active($con));
+    if ($own_tx) {
+        $con->begin_transaction();
+        if (function_exists('starfi_tx_set_active')) {
+            starfi_tx_set_active($con, true);
+        }
+    } else {
+        @$con->query("SAVEPOINT sp_waba_delete_order_tx");
+    }
+
+    $rollbackTx = static function () use ($con, $own_tx): void {
+        if ($own_tx) {
+            @$con->rollback();
+            if (function_exists('starfi_tx_set_active')) {
+                starfi_tx_set_active($con, false);
+            }
+        } else {
+            @$con->query("ROLLBACK TO SAVEPOINT sp_waba_delete_order_tx");
+        }
+    };
+
+    try {
+        $stmtPrev = $con->prepare("SELECT * FROM waba_ordenes_cobro WHERE id = ? LIMIT 1 FOR UPDATE");
+        $ordPrev = null;
+        if ($stmtPrev) {
+            $stmtPrev->bind_param("i", $id_orden);
+            $stmtPrev->execute();
+            $ordPrev = $stmtPrev->get_result()->fetch_assoc();
+            $stmtPrev->close();
+        }
+        if (!$ordPrev) {
+            $rollbackTx();
+            return ['status' => 'error', 'message' => 'La orden indicada no existe.'];
+        }
+
+        if (strtoupper(trim((string)($ordPrev['estado'] ?? ''))) === 'PAGADO') {
+            $rollbackTx();
+            return [
+                'status'    => 'error',
+                'code'      => 'ORDEN_CON_PAGO_VERIFICADO',
+                'http_code' => 409,
+                'message'   => "No se puede eliminar la orden #$id_orden porque ya se encuentra conciliada como PAGADO.",
+            ];
+        }
+
+        $affectedPayments = [];
+        $colsPag = starfi_waba_table_columns($con, 'waba_ordenes_pagos');
+        if (!empty($colsPag)) {
+            $stLockP = $con->prepare(
+                "SELECT DISTINCT p.id, p.codigo_pago, p.estado, p.tasa_bcv, p.comprobante_ruta, p.id_orden_principal
+                 FROM waba_ordenes_pagos p
+                 LEFT JOIN waba_ordenes_pagos_items pi ON pi.id_pago = p.id
+                 WHERE pi.id_orden = ? OR p.id_orden_principal = ?
+                 ORDER BY p.id ASC
+                 FOR UPDATE"
+            );
+            if ($stLockP) {
+                $stLockP->bind_param("ii", $id_orden, $id_orden);
+                $stLockP->execute();
+                $rLp = $stLockP->get_result();
+                while ($rLp && ($rp = $rLp->fetch_assoc())) {
+                    $affectedPayments[intval($rp['id'])] = $rp;
+                }
+                $stLockP->close();
+            }
+
+            foreach ($affectedPayments as $ap) {
+                if (strtoupper(trim((string)($ap['estado'] ?? ''))) === 'VERIFICADO') {
+                    $rollbackTx();
+                    $codVer = !empty($ap['codigo_pago']) ? $ap['codigo_pago'] : ('#' . intval($ap['id']));
+                    return [
+                        'status'    => 'error',
+                        'code'      => 'ORDEN_CON_PAGO_VERIFICADO',
+                        'http_code' => 409,
+                        'message'   => "No se puede eliminar la orden #$id_orden porque posee soporte contable conciliado en estado VERIFICADO ($codVer).",
+                    ];
+                }
+            }
+        }
+
+        $stmtDelItm = @$con->prepare("DELETE FROM waba_ordenes_pagos_items WHERE id_orden = ?");
+        if ($stmtDelItm) {
+            $stmtDelItm->bind_param("i", $id_orden);
+            @$stmtDelItm->execute();
+            $stmtDelItm->close();
+        }
+
+        $filesToUnlink = [];
+        $purgedPaymentIds = [];
+        if (!empty($affectedPayments)) {
+            $stRem = $con->prepare(
+                "SELECT id_orden, monto_aplicado_usd, monto_aplicado_ves
+                 FROM waba_ordenes_pagos_items
+                 WHERE id_pago = ?
+                 ORDER BY id ASC
+                 FOR UPDATE"
+            );
+            foreach ($affectedPayments as $pidAff => $apRow) {
+                $remItems = [];
+                if ($stRem) {
+                    $stRem->bind_param("i", $pidAff);
+                    $stRem->execute();
+                    $rRem = $stRem->get_result();
+                    while ($rRem && ($ri = $rRem->fetch_assoc())) {
+                        $remItems[] = $ri;
+                    }
+                }
+
+                if (empty($remItems)) {
+                    // Cero ítems restantes: desacoplar enlaces de cadena y eliminar cabecera huérfana de waba_ordenes_pagos
+                    $stUnlinkSub = $con->prepare("UPDATE waba_ordenes_pagos SET subsanado_por_pago_id = NULL WHERE subsanado_por_pago_id = ?");
+                    if ($stUnlinkSub) {
+                        $stUnlinkSub->bind_param("i", $pidAff);
+                        $stUnlinkSub->execute();
+                        $stUnlinkSub->close();
+                    }
+                    $stUnlinkOrig = $con->prepare("UPDATE waba_ordenes_pagos SET id_pago_origen = NULL WHERE id_pago_origen = ?");
+                    if ($stUnlinkOrig) {
+                        $stUnlinkOrig->bind_param("i", $pidAff);
+                        $stUnlinkOrig->execute();
+                        $stUnlinkOrig->close();
+                    }
+                    $stDelPag = $con->prepare("DELETE FROM waba_ordenes_pagos WHERE id = ?");
+                    if ($stDelPag) {
+                        $stDelPag->bind_param("i", $pidAff);
+                        $stDelPag->execute();
+                        $stDelPag->close();
+                    }
+                    $purgedPaymentIds[] = $pidAff;
+
+                    $compRel = trim((string)($apRow['comprobante_ruta'] ?? ''));
+                    if ($compRel !== '') {
+                        $stillUsed = 0;
+                        $stUsedP = $con->prepare("SELECT COUNT(*) AS c FROM waba_ordenes_pagos WHERE comprobante_ruta = ?");
+                        if ($stUsedP) {
+                            $stUsedP->bind_param("s", $compRel);
+                            $stUsedP->execute();
+                            $rUp = $stUsedP->get_result();
+                            $stillUsed += intval(($rUp ? $rUp->fetch_assoc()['c'] : 0) ?? 0);
+                            $stUsedP->close();
+                        }
+                        $stUsedO = $con->prepare("SELECT COUNT(*) AS c FROM waba_ordenes_cobro WHERE id != ? AND comprobante_ruta = ?");
+                        if ($stUsedO) {
+                            $stUsedO->bind_param("is", $id_orden, $compRel);
+                            $stUsedO->execute();
+                            $rUo = $stUsedO->get_result();
+                            $stillUsed += intval(($rUo ? $rUo->fetch_assoc()['c'] : 0) ?? 0);
+                            $stUsedO->close();
+                        }
+                        if ($stillUsed === 0) {
+                            $baseCompDir = realpath(__DIR__ . '/../../assets/uploads/comprobantes_waba');
+                            $candAbs = $baseCompDir ? realpath(__DIR__ . '/../../' . ltrim(str_replace('\\', '/', $compRel), './')) : false;
+                            if ($candAbs && $baseCompDir && strpos($candAbs, $baseCompDir) === 0 && is_file($candAbs)) {
+                                $filesToUnlink[] = $candAbs;
+                            }
+                        }
+                    }
+                } else {
+                    // Pago consolidado que conserva otras órdenes: recalcular totales VES-First y metadatos
+                    $newCant = count($remItems);
+                    $newCons = $newCant > 1 ? 1 : 0;
+                    $newPrin = intval($remItems[0]['id_orden']);
+                    $sumUsdR = 0.00;
+                    $sumVesR = 0.00;
+                    $tasaPag = floatval($apRow['tasa_bcv'] ?? 1.0);
+                    foreach ($remItems as $rIt) {
+                        $uIt = round(max(0.0, floatval($rIt['monto_aplicado_usd'] ?? 0)), 2);
+                        $vIt = isset($rIt['monto_aplicado_ves']) && floatval($rIt['monto_aplicado_ves']) > 0
+                            ? round(floatval($rIt['monto_aplicado_ves']), 2)
+                            : round($uIt * $tasaPag, 2);
+                        $sumUsdR = round($sumUsdR + $uIt, 2);
+                        $sumVesR = round($sumVesR + $vIt, 2);
+                    }
+                    $stUpRem = $con->prepare(
+                        "UPDATE waba_ordenes_pagos
+                         SET id_orden_principal = ?, es_consolidado = ?, cantidad_ordenes = ?, monto_total_usd = ?, monto_equivalente_ves = ?
+                         WHERE id = ?"
+                    );
+                    if ($stUpRem) {
+                        $stUpRem->bind_param("iiiddi", $newPrin, $newCons, $newCant, $sumUsdR, $sumVesR, $pidAff);
+                        $stUpRem->execute();
+                        $stUpRem->close();
+                    }
+                }
+            }
+            if ($stRem) {
+                $stRem->close();
+            }
+        }
+
+        $stmtDelDet = $con->prepare("DELETE FROM waba_ordenes_detalles WHERE id_orden = ?");
+        if ($stmtDelDet) {
+            $stmtDelDet->bind_param("i", $id_orden);
+            $stmtDelDet->execute();
+            $stmtDelDet->close();
+        }
+
+        $stmtDelOrd = $con->prepare("DELETE FROM waba_ordenes_cobro WHERE id = ?");
+        if ($stmtDelOrd) {
+            $stmtDelOrd->bind_param("i", $id_orden);
+            $stmtDelOrd->execute();
+            $stmtDelOrd->close();
+        }
+
+        registrar_auditoria(
+            'waba_ordenes',
+            'ELIMINAR_ORDEN_COBRO',
+            "Orden de cobro #$id_orden eliminada permanentemente",
+            starfi_normalize_waba_order_row($ordPrev, $con),
+            ['eliminado' => true, 'id_orden' => $id_orden, 'pagos_huerfanos_purgados' => $purgedPaymentIds],
+            $con,
+            $id_usuario_actual > 0 ? $id_usuario_actual : null,
+            intval($ordPrev['id_sede'] ?? $id_sede_agente)
+        );
+
+        if ($own_tx) {
+            $con->commit();
+            if (function_exists('starfi_tx_set_active')) {
+                starfi_tx_set_active($con, false);
+            }
+            foreach ($filesToUnlink as $fUn) {
+                if (is_file($fUn)) {
+                    @unlink($fUn);
+                }
+            }
+        } else {
+            @$con->query("RELEASE SAVEPOINT sp_waba_delete_order_tx");
+        }
+
+        $idSedeDel = intval($ordPrev['id_sede'] ?? 0);
+        if ($idSedeDel > 0) {
+            WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $idSedeDel, $id_usuario_actual > 0 ? $id_usuario_actual : null);
+        }
+
+        return [
+            'status'                   => 'success',
+            'message'                  => 'Orden eliminada correctamente.',
+            'pagos_huerfanos_purgados' => $purgedPaymentIds,
+        ];
+    } catch (Throwable $e) {
+        $rollbackTx();
+        starfi_log_exception('waba_ordenes', 'Error eliminando orden WABA', ['id_orden' => $id_orden, 'detail' => $e->getMessage()]);
+        return ['status' => 'error', 'message' => 'No se pudo eliminar la orden de cobro.'];
+    }
+}
+
 // Modo librería para cron_waba_billing.php y suites QA
 if (defined('WABA_BILLING_LIB_ONLY') && WABA_BILLING_LIB_ONLY === true) {
     return;
@@ -3777,14 +4265,17 @@ if ($action === 'get_orders') {
     $colsOrd = starfi_waba_table_columns($con, 'waba_ordenes_cobro');
     $montoCol  = isset($colsOrd['monto_total']) ? 'o.monto_total' : 'o.monto_total_usd';
     $margenCol = isset($colsOrd['margen_ganancia']) ? 'o.margen_ganancia' : "($montoCol - o.costo_meta_usd)";
+    $abonadoExpr = isset($colsOrd['monto_abonado_usd'])
+        ? "LEAST($montoCol, GREATEST(0, COALESCE(o.monto_abonado_usd, 0)))"
+        : "0";
 
     $qKpi = "SELECT 
                 COALESCE(SUM(CASE WHEN o.estado NOT IN ('FUSIONADO', 'ANULADA') THEN $montoCol ELSE 0 END), 0) AS total_facturado,
-                COALESCE(SUM(CASE WHEN o.estado = 'PAGADO' THEN $montoCol ELSE 0 END), 0) AS total_cobrado,
-                COALESCE(SUM(CASE WHEN o.estado IN ('PENDIENTE', 'EN_REVISION') THEN $montoCol ELSE 0 END), 0) AS por_cobrar,
-                COALESCE(SUM(CASE WHEN o.estado = 'EN_REVISION' THEN $montoCol ELSE 0 END), 0) AS en_revision,
+                COALESCE(SUM(CASE WHEN o.estado = 'PAGADO' THEN $montoCol WHEN o.estado NOT IN ('FUSIONADO', 'ANULADA') THEN $abonadoExpr ELSE 0 END), 0) AS total_cobrado,
+                COALESCE(SUM(CASE WHEN o.estado IN ('PENDIENTE', 'EN_REVISION') THEN GREATEST(0, $montoCol - $abonadoExpr) ELSE 0 END), 0) AS por_cobrar,
+                COALESCE(SUM(CASE WHEN o.estado = 'EN_REVISION' THEN GREATEST(0, $montoCol - $abonadoExpr) ELSE 0 END), 0) AS en_revision,
                 COALESCE(SUM(CASE WHEN o.estado NOT IN ('FUSIONADO', 'ANULADA') THEN $margenCol ELSE 0 END), 0) AS margen_neto,
-                COALESCE(SUM(CASE WHEN o.estado = 'PAGADO' THEN $margenCol ELSE 0 END), 0) AS margen_cobrado
+                COALESCE(SUM(CASE WHEN o.estado = 'PAGADO' THEN $margenCol WHEN o.estado NOT IN ('FUSIONADO', 'ANULADA') AND $montoCol > 0 THEN ($margenCol * ($abonadoExpr / $montoCol)) ELSE 0 END), 0) AS margen_cobrado
              FROM waba_ordenes_cobro o
              WHERE $whereClause";
     $stmtKpi = $con->prepare($qKpi);
@@ -4139,70 +4630,11 @@ if ($action === 'resend_notification') {
 
 if ($action === 'delete_order') {
     $id_orden = intval($_POST['id_orden'] ?? 0);
-    if ($id_orden <= 0) {
-        echo json_encode(['status' => 'error', 'message' => 'ID de orden inválido.']);
-        exit;
+    $resDel = starfi_delete_waba_order_tx($con, $id_orden, $id_usuario_actual, $id_sede_agente);
+    if (($resDel['status'] ?? '') !== 'success' && !empty($resDel['http_code'])) {
+        http_response_code(intval($resDel['http_code']));
     }
-
-    $con->begin_transaction();
-    try {
-        $stmtPrev = $con->prepare("SELECT * FROM waba_ordenes_cobro WHERE id = ? LIMIT 1 FOR UPDATE");
-        $ordPrev = null;
-        if ($stmtPrev) {
-            $stmtPrev->bind_param("i", $id_orden);
-            $stmtPrev->execute();
-            $ordPrev = $stmtPrev->get_result()->fetch_assoc();
-            $stmtPrev->close();
-        }
-        if (!$ordPrev) {
-            $con->rollback();
-            echo json_encode(['status' => 'error', 'message' => 'La orden indicada no existe.']);
-            exit;
-        }
-
-        $stmtDelItm = @$con->prepare("DELETE FROM waba_ordenes_pagos_items WHERE id_orden = ?");
-        if ($stmtDelItm) {
-            $stmtDelItm->bind_param("i", $id_orden);
-            @$stmtDelItm->execute();
-            $stmtDelItm->close();
-        }
-
-        $stmtDelDet = $con->prepare("DELETE FROM waba_ordenes_detalles WHERE id_orden = ?");
-        if ($stmtDelDet) {
-            $stmtDelDet->bind_param("i", $id_orden);
-            $stmtDelDet->execute();
-            $stmtDelDet->close();
-        }
-
-        $stmtDelOrd = $con->prepare("DELETE FROM waba_ordenes_cobro WHERE id = ?");
-        if ($stmtDelOrd) {
-            $stmtDelOrd->bind_param("i", $id_orden);
-            $stmtDelOrd->execute();
-            $stmtDelOrd->close();
-        }
-
-        registrar_auditoria(
-            'waba_ordenes',
-            'ELIMINAR_ORDEN_COBRO',
-            "Orden de cobro #$id_orden eliminada permanentemente",
-            starfi_normalize_waba_order_row($ordPrev, $con),
-            ['eliminado' => true, 'id_orden' => $id_orden],
-            $con,
-            $id_usuario_actual,
-            intval($ordPrev['id_sede'] ?? $id_sede_agente)
-        );
-
-        $con->commit();
-        $idSedeDel = intval($ordPrev['id_sede'] ?? 0);
-        if ($idSedeDel > 0) {
-            WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $idSedeDel, $id_usuario_actual);
-        }
-        echo json_encode(['status' => 'success', 'message' => 'Orden eliminada correctamente.']);
-    } catch (Throwable $e) {
-        @$con->rollback();
-        starfi_log_exception('waba_ordenes', 'Error eliminando orden WABA', ['id_orden' => $id_orden, 'detail' => $e->getMessage()]);
-        echo json_encode(['status' => 'error', 'message' => 'No se pudo eliminar la orden de cobro.']);
-    }
+    echo json_encode($resDel);
     exit;
 }
 
@@ -4646,8 +5078,12 @@ if ($action === 'verify_payment_tx') {
     $motivo   = trim((string)($_POST['motivo_observacion'] ?? ($_POST['notas_verificacion'] ?? '')));
 
     $resVer = starfi_verify_waba_payment_tx($con, $id_pago, $decision, $motivo, $id_usuario_actual);
-    if (($resVer['status'] ?? '') !== 'success' && ($resVer['code'] ?? '') === 'MOTIVO_OBLIGATORIO') {
-        http_response_code(400);
+    if (($resVer['status'] ?? '') !== 'success') {
+        if (($resVer['code'] ?? '') === 'MOTIVO_OBLIGATORIO') {
+            http_response_code(400);
+        } elseif (in_array(($resVer['code'] ?? ''), ['PAGO_YA_SUBSANADO', 'SOBREPAGO_BLOQUEADO'], true) || !empty($resVer['duplicate'])) {
+            http_response_code(409);
+        }
     }
     echo json_encode($resVer);
     exit;

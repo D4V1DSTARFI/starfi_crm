@@ -2218,6 +2218,196 @@ if ($con) {
                 strpos($verDocSrc, 'FROM waba_ordenes_pagos WHERE comprobante_ruta = ?') !== false &&
                 count($audActionsOt2) === 4
             );
+
+            // =====================================================================
+            // BLOQUE OT-QA-CRM-2026-1210-11 (Expediente #119): Remediación CRM9-01 .. CRM9-05
+            // =====================================================================
+            echo "\n[OT CRM9] Verificando inmutabilidad de subsanados, paridad de abonos KPIs/Mora/PDF, vigencia BCV, FPDF A4 y delete_order sin huérfanos...\n";
+
+            // [CRM9-01] (T1 - S0):
+            // 1) Impedir re-aprobar un intento histórico ya subsanado ($idPagoIntento1 tiene subsanado_por_pago_id = $idPagoIntento2)
+            $reApproveSubsanado = starfi_verify_waba_payment_tx($con, $idPagoIntento1, 'VERIFICADO', 'Intento adversario re-aprobar subsanado', 1);
+            // 2) Sobre $idOrdOt2C ($20.00 total, $8.50 verificado, $11.50 saldo libre), reportar $11.50 (dejando $0.00 libre en revisión)
+            //    e intentar reportar otro pago 1:1 paralelo sobre $idOrdOt2C -> debe bloquearse con SOBREPAGO_BLOQUEADO
+            $regRestoC = starfi_report_waba_payment(
+                $con,
+                $idOrdOt2C,
+                ['metodo_pago' => 'Zelle', 'referencia_pago' => 'QA-CRM9-RESTO-1150', 'fecha_pago' => date('Y-m-d H:i:s')],
+                null,
+                1,
+                false,
+                9955
+            );
+            $idPagoRestoC = intval($regRestoC['id_pago'] ?? 0);
+            $regParaleloC = starfi_report_waba_payment(
+                $con,
+                $idOrdOt2C,
+                ['metodo_pago' => 'Zelle', 'referencia_pago' => 'QA-CRM9-DUP-PARALELO', 'fecha_pago' => date('Y-m-d H:i:s')],
+                null,
+                1,
+                false,
+                9955
+            );
+            // Dejar $regRestoC observado para mantener $idOrdOt2C en estado PENDIENTE con solo el abono verificado de $8.50 para la prueba [CRM9-02]
+            $obsRestoC = starfi_verify_waba_payment_tx($con, $idPagoRestoC, 'OBSERVADO_RECHAZADO', 'Rechazo controlado para prueba de abono parcial', 1);
+
+            qa_check("[CRM9-01] Bloquea re-aprobación de intentos ya subsanados (PAGO_YA_SUBSANADO), oculta formulario MASTER en UI y bloquea pagos 1:1 paralelos/sobrepagos (SOBREPAGO_BLOQUEADO)",
+                ($reApproveSubsanado['status'] ?? '') === 'error' &&
+                ($reApproveSubsanado['code'] ?? '') === 'PAGO_YA_SUBSANADO' &&
+                ($regRestoC['status'] ?? '') === 'success' &&
+                ($regParaleloC['status'] ?? '') === 'error' &&
+                ($regParaleloC['code'] ?? '') === 'SOBREPAGO_BLOQUEADO' &&
+                ($obsRestoC['status'] ?? '') === 'success' &&
+                strpos($wabaJsSrcOt2, 'txAlertIntentoSubsanadoMaster') !== false &&
+                strpos($wabaModSrc, 'id="txAlertIntentoSubsanadoMaster"') !== false
+            );
+
+            // [CRM9-02] (T2 - S0): Paridad exacta en KPIs + Mora + PDF de Orden con abono parcial verificado ($8.50 sobre $20.00 en Sede 9955)
+            // En Sede 9955 tenemos: Orden A ($13.33 PAGADO), Orden B ($27.77 PAGADO), Orden C ($20.00 PENDIENTE con monto_abonado_usd = $8.50).
+            // Total Facturado = $61.10 | Total Cobrado = 13.33 + 27.77 + 8.50 = $49.60 (idéntico a SUM(verificado_usd) en waba_ordenes_pagos!) | Por Cobrar = $11.50
+            $kpiCheckRow = $con->query(
+                "SELECT
+                    COALESCE(SUM(CASE WHEN o.estado NOT IN ('FUSIONADO', 'ANULADA') THEN o.monto_total ELSE 0 END), 0) AS total_facturado,
+                    COALESCE(SUM(CASE WHEN o.estado = 'PAGADO' THEN o.monto_total WHEN o.estado NOT IN ('FUSIONADO', 'ANULADA') THEN LEAST(o.monto_total, GREATEST(0, COALESCE(o.monto_abonado_usd, 0))) ELSE 0 END), 0) AS total_cobrado,
+                    COALESCE(SUM(CASE WHEN o.estado IN ('PENDIENTE', 'EN_REVISION') THEN GREATEST(0, o.monto_total - LEAST(o.monto_total, GREATEST(0, COALESCE(o.monto_abonado_usd, 0)))) ELSE 0 END), 0) AS por_cobrar
+                 FROM waba_ordenes_cobro o
+                 WHERE o.id_sede = 9955"
+            )->fetch_assoc();
+            $pagosVerifRow = $con->query(
+                "SELECT COALESCE(SUM(monto_total_usd), 0) AS verif_usd FROM waba_ordenes_pagos WHERE id_sede = 9955 AND estado = 'VERIFICADO'"
+            )->fetch_assoc();
+
+            // Vencer Orden C para verificar que WabaBillingGuardService::evaluateAndSyncSedeMoraStatus descuenta los $8.50 abonados ($20.00 - $8.50 = $11.50)
+            $con->query("UPDATE waba_ordenes_cobro SET fecha_vencimiento = '2020-02-01' WHERE id = $idOrdOt2C");
+            $moraEvalAbono = WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, 9955, 1);
+
+            // Verificar ViewModel y binario PDF de la Orden C con abono parcial verificado ($8.50 abonado / $11.50 pendiente)
+            $ordCRowRaw = $con->query("SELECT * FROM waba_ordenes_cobro WHERE id = $idOrdOt2C")->fetch_assoc();
+            $vmOrdCAbono = starfi_prepare_waba_order_view_model(
+                $ordCRowRaw,
+                ['id' => 9955, 'nombre_sede' => 'QA Sede Consolidada OT2'],
+                [],
+                ['nombre_comercial' => 'QA Sede Consolidada OT2', 'razon_social' => 'QA Sede Consolidada OT2 C.A.', 'rif' => 'J-99550011-0'],
+                []
+            );
+            $pdfOrdCAbonoBin = starfi_build_waba_order_pdf_binary(
+                $con,
+                $ordCRowRaw,
+                ['id' => 9955, 'nombre_sede' => 'QA Sede Consolidada OT2'],
+                [],
+                ['nombre_comercial' => 'QA Sede Consolidada OT2', 'razon_social' => 'QA Sede Consolidada OT2 C.A.', 'rif' => 'J-99550011-0'],
+                []
+            );
+            $impSrcCrm9 = (string)file_get_contents($root . '/imprimir_orden_waba.php');
+            $wabaBackSrcCrm9 = (string)file_get_contents($root . '/modules/waba_ordenes/back_waba_ordenes.php');
+
+            qa_check("[CRM9-02] Paridad exacta $0.00 entre KPI total_cobrado ($49.60) y pagos verificados ($49.60), deuda neta en Mora ($11.50) y desglose de Abono Parcial Verificado en PDF ?id=",
+                abs(floatval($kpiCheckRow['total_cobrado'] ?? 0) - 49.60) < 0.01 &&
+                abs(floatval($kpiCheckRow['total_cobrado'] ?? 0) - floatval($pagosVerifRow['verif_usd'] ?? -1)) < 0.01 &&
+                abs(floatval($kpiCheckRow['por_cobrar'] ?? 0) - 11.50) < 0.01 &&
+                abs(floatval($moraEvalAbono['deuda_vencida_usd'] ?? 0) - 11.50) < 0.01 &&
+                abs(floatval($vmOrdCAbono['monto_abonado_usd'] ?? 0) - 8.50) < 0.01 &&
+                abs(floatval($vmOrdCAbono['saldo_pendiente_usd'] ?? 0) - 11.50) < 0.01 &&
+                substr($pdfOrdCAbonoBin, 0, 5) === '%PDF-' &&
+                strpos($wabaBackSrcCrm9, 'COALESCE(o.monto_abonado_usd, 0)') !== false &&
+                strpos($impSrcCrm9, 'CONSTANCIA DE ABONO PARCIAL VERIFICADO') !== false
+            );
+
+            // [CRM9-03] (T3 - S0): Selección de tasa BCV por fecha_valor más reciente y desempate BCV_STARFI_CAJA > BCV_STARFI_CORE > BCV_MANUAL_MASTER > BCV_STARFI_THOR
+            $con->query("DELETE FROM waba_tasas_bcv WHERE fecha_valor = '$hoyYmdOt2'");
+            $bcvFreshCheck = starfi_get_waba_bcv_rate($con);
+
+            $hostDates = [];
+            foreach ([
+                'BCV_STARFI_CAJA' => "SELECT SUBSTRING(CAST(tc.fecha AS CHAR), 1, 10) AS fv FROM `starfi_caja`.`tasa_conversion` tc INNER JOIN `starfi_caja`.`cat_moneda` cm ON cm.id = tc.id_moneda WHERE UPPER(TRIM(cm.codigo)) IN ('USD', 'DOLAR') AND tc.tasa > 0 ORDER BY tc.fecha DESC, tc.id DESC LIMIT 1",
+                'BCV_STARFI_CORE' => "SELECT SUBSTRING(CAST(fecha_valor AS CHAR), 1, 10) AS fv FROM `starfi`.`thor_tasas` WHERE tasa_dolar > 0 ORDER BY fecha_valor DESC, id DESC LIMIT 1",
+                'BCV_STARFI_THOR' => "SELECT SUBSTRING(CAST(fecha_valor AS CHAR), 1, 10) AS fv FROM `starfi_thor`.`thor_tasas` WHERE tasa_dolar > 0 ORDER BY fecha_valor DESC, id DESC LIMIT 1",
+            ] as $srcKey => $sqlChkFv) {
+                $rFv = @$con->query($sqlChkFv);
+                if ($rFv && ($rowFv = $rFv->fetch_assoc()) && !empty($rowFv['fv'])) {
+                    $hostDates[$srcKey] = (string)$rowFv['fv'];
+                }
+            }
+            $expectedMaxFechaHost = !empty($hostDates) ? max($hostDates) : '';
+            $cajaWinsOnTie = true;
+            if ($expectedMaxFechaHost !== '' && ($hostDates['BCV_STARFI_CAJA'] ?? '') === $expectedMaxFechaHost) {
+                $cajaWinsOnTie = (($bcvFreshCheck['fuente'] ?? '') === 'BCV_STARFI_CAJA');
+            }
+
+            // Insertar tasa histórica en waba_tasas_bcv con fecha futura sintética 2099-12-31 (es_manual=0) para confirmar que siempre gana la mayor fecha_valor
+            $con->query("INSERT INTO waba_tasas_bcv (fecha_valor, tasa_usd_ves, fuente, es_manual) VALUES ('2099-12-31', 999.1234, 'BCV_FUTURA_QA', 0)");
+            $bcvNewestDateCheck = starfi_get_waba_bcv_rate($con);
+            $con->query("DELETE FROM waba_tasas_bcv WHERE fecha_valor = '2099-12-31'");
+
+            qa_check("[CRM9-03] starfi_get_waba_bcv_rate() elige siempre la mayor fecha_valor disponible y prioriza BCV_STARFI_CAJA en empate de fecha (CHK-FIS-02)",
+                floatval($bcvFreshCheck['tasa_bcv'] ?? 0) > 0 &&
+                ($expectedMaxFechaHost === '' || ($bcvFreshCheck['fecha_valor'] ?? '') >= $expectedMaxFechaHost) &&
+                $cajaWinsOnTie === true &&
+                abs(floatval($bcvNewestDateCheck['tasa_bcv'] ?? 0) - 999.1234) < 0.0001 &&
+                ($bcvNewestDateCheck['fuente'] ?? '') === 'BCV_FUTURA_QA'
+            );
+
+            // [CRM9-04] (T4 - S1): Recibo PDF ?id_pago= sin solapamiento ($pdf->SetY($audY + $boxH + 4) + MultiCell), COALESCE(o.codigo_orden, pi.codigo_orden), etiqueta Verificado/Registro y letra RIF
+            $con->query("UPDATE waba_ordenes_cobro SET codigo_orden = NULL WHERE id = $idOrdOt2A");
+            $ctxAfterNullCode = starfi_fetch_waba_payment_receipt_context($con, $idPagoIntento2);
+            $vmReciboT4 = starfi_prepare_waba_payment_receipt_view_model(
+                $ctxAfterNullCode['pago'],
+                $ctxAfterNullCode['sede'],
+                [],
+                [
+                    'nombre_comercial' => 'Sede 2 Corporativa',
+                    'razon_social'     => 'Sede 2 Corporativa C.A.',
+                    'letra'            => 'J',
+                    'rif'              => '555246786345645',
+                ],
+                $ctxAfterNullCode['items'],
+                $ctxAfterNullCode['historial']
+            );
+            $tmpFilesT4 = [];
+            $fpdfObjT4 = starfi_create_waba_payment_receipt_fpdf($vmReciboT4, $tmpFilesT4);
+            $binT4 = (string)$fpdfObjT4->Output('S');
+            foreach ($tmpFilesT4 as $tf4) {
+                if ($tf4 !== '' && is_file($tf4)) @unlink($tf4);
+            }
+
+            qa_check("[CRM9-04] Recibo PDF ?id_pago= posiciona SetY(\$audY + \$boxH + 4) + MultiCell A4 sin solapar miniatura, preserva pi.codigo_orden (NC-2026-9955A), etiqueta Verificado y RIF J-555246786345645",
+                ($vmReciboT4['cliente_rif'] ?? '') === 'J-555246786345645' &&
+                ($vmReciboT4['items'][0]['codigo_orden'] ?? '') === 'NC-2026-9955A' &&
+                $fpdfObjT4->fechaSecundariaLabel !== 'Vence' &&
+                substr($binT4, 0, 5) === '%PDF-' &&
+                strpos($impSrcCrm9, '$pdf->SetY($audY + $boxH + 4);') !== false &&
+                strpos($impSrcCrm9, "COALESCE(NULLIF(o.codigo_orden, ''), pi.codigo_orden) AS codigo_orden") !== false
+            );
+
+            // [CRM9-05] (T5 - S1): Correlativo atómico PAG-YYYY-NNNNN basado en $insert_id + delete_order protege VERIFICADO y purga pagos huérfanos no verificados
+            $expectedCodInt2 = 'PAG-' . date('Y') . '-' . str_pad((string)$idPagoIntento2, 5, '0', STR_PAD_LEFT);
+            $delVerifiedBlocked = starfi_delete_waba_order_tx($con, $idOrdOt2A, 1, 9955);
+
+            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9955, 'NC-2026-9955D', '2026-12-06', '2026-12-09', '2026-12-10', '2026-12-28', 50, 10.0000, 1.0000, 11.0000, 'PENDIENTE')");
+            $idOrdDelOrphan = (int)$con->insert_id;
+            $regOrphanTest = starfi_report_waba_payment(
+                $con,
+                $idOrdDelOrphan,
+                ['metodo_pago' => 'Transferencia', 'referencia_pago' => 'QA-CRM9-ORPHAN-999', 'fecha_pago' => date('Y-m-d H:i:s')],
+                null,
+                1,
+                false,
+                9955
+            );
+            $idPagoOrphan = intval($regOrphanTest['id_pago'] ?? 0);
+            $delOrphanRes = starfi_delete_waba_order_tx($con, $idOrdDelOrphan, 1, 9955);
+            $cntOrphanAfter = intval(($con->query("SELECT COUNT(*) AS c FROM waba_ordenes_pagos WHERE id = $idPagoOrphan")->fetch_assoc()['c']) ?? -1);
+            $dupAfterDelete = starfi_check_duplicate_waba_reference($con, 0, 'Transferencia', 'QA-CRM9-ORPHAN-999');
+
+            qa_check("[CRM9-05] Correlativo PAG-YYYY-NNNNN coincide con \$insert_id sin saltos, delete_order bloquea pagos VERIFICADO y purga pagos huérfanos liberando su referencia bancaria",
+                ($rowIntento2['codigo_pago'] ?? '') === $expectedCodInt2 &&
+                ($delVerifiedBlocked['status'] ?? '') === 'error' &&
+                ($delVerifiedBlocked['code'] ?? '') === 'ORDEN_CON_PAGO_VERIFICADO' &&
+                $idPagoOrphan > 0 &&
+                ($delOrphanRes['status'] ?? '') === 'success' &&
+                $cntOrphanAfter === 0 &&
+                $dupAfterDelete === null
+            );
         } finally {
             if (is_file($tmpFakeMimeFile)) {
                 @unlink($tmpFakeMimeFile);
