@@ -47,7 +47,7 @@
                                         <input type="text" id="searchClientInput" class="form-control form-control-sm mb-2"
                                             autocomplete="off"
                                             placeholder="Escribe nombre o WhatsApp para filtrar clientes...">
-                                        <select id="dealClienteSelect" class="form-select form-select-sm"></select>
+                                        <select id="dealClienteSelect" class="form-select form-select-sm" autocomplete="off"></select>
                                     </div>
                                     <div id="newClientPane" style="display:none;">
                                         <div class="row g-2">
@@ -68,7 +68,7 @@
 
                             <div class="col-12 col-md-4">
                                 <label class="form-label small fw-bold text-dark">Etapa del Embudo</label>
-                                <select id="dealEtapaSelect" class="form-select">
+                                <select id="dealEtapaSelect" class="form-select" autocomplete="off">
                                     <option value="NUEVO_LEAD">📥 Nuevo Lead (20%)</option>
                                     <option value="COTIZADO">📄 Cotizado (45%)</option>
                                     <option value="EN_NEGOCIACION">🤝 En Negociación (70%)</option>
@@ -81,7 +81,7 @@
                             <?php if ($is_master): ?>
                                 <div class="col-12 col-md-4">
                                     <label class="form-label small fw-bold text-dark">Sede</label>
-                                    <select id="dealSedeSelect" class="form-select">
+                                    <select id="dealSedeSelect" class="form-select" autocomplete="off">
                                         <?php foreach ($sedes as $s): ?>
                                             <option value="<?= intval($s['id']) ?>"><?= htmlspecialchars($s['nombre_sede']) ?>
                                             </option>
@@ -95,7 +95,7 @@
                             <?php if (!$is_operador): ?>
                                 <div class="col-12 col-md-4">
                                     <label class="form-label small fw-bold text-dark">Asesor Responsable</label>
-                                    <select id="dealAgenteSelect" class="form-select">
+                                    <select id="dealAgenteSelect" class="form-select" autocomplete="off">
                                         <option value="0">-- Sin asignar --</option>
                                     </select>
                                 </div>
@@ -142,7 +142,8 @@
 
 <?php
 require_once __DIR__ . '/../../core/services/CrmInstructivosService.php';
-$specGuidePipeline = CrmInstructivosService::getGuideSpec('pipeline', !empty($is_master) ? 'master' : 'sede');
+$es_master_instructivo_pipe = (intval($agente_id ?? 0) === 1 || ($rol_agente ?? '') === 'MASTER');
+$specGuidePipeline = CrmInstructivosService::getGuideSpec('pipeline', $es_master_instructivo_pipe ? 'master' : 'sede');
 ?>
     <!-- ================================================================================= -->
     <!-- MODAL GUÍA / INSTRUCTIVO DE USO: PIPELINE KANBAN USD Y COTIZADOR PDF (OT 5/5)     -->
@@ -153,7 +154,7 @@ $specGuidePipeline = CrmInstructivosService::getGuideSpec('pipeline', !empty($is
                 <div class="modal-header text-white py-3 px-3 px-md-4 d-flex flex-wrap align-items-center justify-content-between"
                     style="gap: 10px; background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%); border-bottom: 3px solid #E85B14; border-radius: 16px 16px 0 0;">
                     <div class="d-flex align-items-center gap-3" style="min-width: 0; flex: 1 1 280px;">
-                        <img src="../../docs/identidad_visual/logos/isologo_ni.png" alt="STARFI" style="height: 36px; width: auto;" class="flex-shrink-0">
+                        <img src="../../docs/identidad_visual/logos/isologo_ni.png" alt="STARFI" style="height: 38px; width: auto; background:#ffffff; padding:3px; border-radius:8px;" class="flex-shrink-0">
                         <div style="min-width: 0;">
                             <div class="d-flex flex-wrap align-items-center gap-2">
                                 <h5 class="modal-title fw-bold mb-0" style="font-size: 1.05rem;">
@@ -176,6 +177,11 @@ $specGuidePipeline = CrmInstructivosService::getGuideSpec('pipeline', !empty($is
                         <a href="../../ver_documento.php?tipo=instructivo_pipeline&amp;download=1" class="btn btn-sm fw-bold text-white" style="background-color: #E85B14;">
                             <i class="fa-solid fa-download me-1"></i>Descargar Guía PDF
                         </a>
+                        <?php if (!empty($es_master_instructivo_pipe)): ?>
+                        <a href="../../ver_documento.php?tipo=instructivo_pipeline&amp;edicion=sede&amp;download=1" class="btn btn-outline-warning btn-sm fw-semibold" title="Descargar instructivo edición Gerente de Sede / Asesor">
+                            <i class="fa-solid fa-file-arrow-down me-1"></i>PDF Sede
+                        </a>
+                        <?php endif; ?>
                         <button type="button" class="btn-close btn-close-white ms-1" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                     </div>
                 </div>

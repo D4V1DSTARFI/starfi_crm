@@ -234,14 +234,14 @@
                                             </div>
                                             <div class="col-6 col-md-4">
                                                 <label class="form-label small fw-bold mb-1">Categoría Meta *</label>
-                                                <select id="mtbCategory" class="form-select form-select-sm" onchange="actualizarPreviewConstructorMeta()">
+                                                <select id="mtbCategory" class="form-select form-select-sm" autocomplete="off" onchange="actualizarPreviewConstructorMeta()">
                                                     <option value="MARKETING" selected>MARKETING (Promocional)</option>
                                                     <option value="UTILITY">UTILITY (Transaccional / Seguimiento)</option>
                                                 </select>
                                             </div>
                                             <div class="col-6 col-md-3">
                                                 <label class="form-label small fw-bold mb-1">Idioma *</label>
-                                                <select id="mtbLanguage" class="form-select form-select-sm">
+                                                <select id="mtbLanguage" class="form-select form-select-sm" autocomplete="off">
                                                     <option value="es" selected>Español (es)</option>
                                                     <option value="es_LA">Español LATAM (es_LA)</option>
                                                     <option value="en_US">Inglés (en_US)</option>
@@ -252,7 +252,7 @@
                                         <div class="row g-2 mb-2">
                                             <div class="col-12 col-md-4">
                                                 <label class="form-label small fw-bold mb-1">Cabecera (Header)</label>
-                                                <select id="mtbHeaderFormat" class="form-select form-select-sm" onchange="actualizarPreviewConstructorMeta()">
+                                                <select id="mtbHeaderFormat" class="form-select form-select-sm" autocomplete="off" onchange="actualizarPreviewConstructorMeta()">
                                                     <option value="NONE" selected>Sin cabecera</option>
                                                     <option value="TEXT">Texto corto (máx. 60 car.)</option>
                                                 </select>
@@ -288,7 +288,7 @@
                                             </div>
                                             <div class="col-6 col-md-3">
                                                 <label class="form-label small fw-bold mb-1">Botón Interactivo</label>
-                                                <select id="mtbBtn1Type" class="form-select form-select-sm" onchange="actualizarPreviewConstructorMeta()">
+                                                <select id="mtbBtn1Type" class="form-select form-select-sm" autocomplete="off" onchange="actualizarPreviewConstructorMeta()">
                                                     <option value="NONE">Sin botón</option>
                                                     <option value="QUICK_REPLY" selected>Respuesta Rápida</option>
                                                     <option value="URL">Enlace Web (https)</option>
@@ -350,7 +350,7 @@
                                         <div class="mb-2">
                                             <label class="form-label small fw-bold mb-1">1. Sede Origen (de donde se copiará la plantilla)</label>
                                             <div class="input-group input-group-sm">
-                                                <select id="mtcSourceSede" class="form-select" onchange="cargarPlantillasOrigenClonador()"></select>
+                                                <select id="mtcSourceSede" class="form-select" autocomplete="off" onchange="cargarPlantillasOrigenClonador()"></select>
                                                 <button type="button" class="btn btn-outline-secondary" onclick="cargarPlantillasOrigenClonador()" title="Sincronizar con Meta">
                                                     <i class="fa-solid fa-rotate"></i>
                                                 </button>
@@ -358,7 +358,7 @@
                                         </div>
                                         <div class="mb-2">
                                             <label class="form-label small fw-bold mb-1">2. Plantilla Oficial a Clonar</label>
-                                            <select id="mtcSourceTemplate" class="form-select form-select-sm" onchange="seleccionarPlantillaClonador()"></select>
+                                            <select id="mtcSourceTemplate" class="form-select form-select-sm" autocomplete="off" onchange="seleccionarPlantillaClonador()"></select>
                                         </div>
                                         <div class="mb-2">
                                             <label class="form-label small fw-bold mb-1">3. Nombre en Sedes Destino (snake_case)</label>
@@ -424,7 +424,7 @@
                             </div>
                             <div class="col-7">
                                 <label class="form-label small fw-bold mb-1">Acción al cumplirse el plazo</label>
-                                <select id="mdlDripAccion" class="form-select form-select-sm fw-semibold">
+                                <select id="mdlDripAccion" class="form-select form-select-sm fw-semibold" autocomplete="off">
                                     <option value="ASIGNAR_ASESOR">👤 Asignar a Vendedor (Round-Robin)</option>
                                     <option value="REIMPACTAR_PLANTILLA">📲 Re-impactar con Plantilla Meta</option>
                                     <option value="AMBOS">🚀 Re-impactar + Asignar a Vendedor</option>
@@ -433,7 +433,7 @@
                         </div>
                         <div class="mb-2">
                             <label class="form-label small fw-bold mb-1">Plantilla Oficial de Re-impacto</label>
-                            <select id="mdlDripTemplate" class="form-select form-select-sm"></select>
+                            <select id="mdlDripTemplate" class="form-select form-select-sm" autocomplete="off"></select>
                         </div>
                         <div class="mb-2">
                             <label class="form-label small fw-bold mb-1">Mensaje de Seguimiento ({{2}})</label>
@@ -464,7 +464,7 @@
             <div class="modal-content border-0 shadow-lg" style="border-radius: 16px;">
                 <div class="modal-header text-white py-3 px-3 px-md-4 d-flex flex-wrap align-items-center justify-content-between" style="gap: 10px; background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%); border-bottom: 3px solid #E85B14; border-radius: 16px 16px 0 0;">
                     <div class="d-flex align-items-center gap-3" style="min-width: 0; flex: 1 1 280px;">
-                        <img src="../../docs/identidad_visual/logos/isologo_ni.png" alt="STARFI" style="height: 38px; width: auto;" class="flex-shrink-0">
+                        <img src="../../docs/identidad_visual/logos/isologo_ni.png" alt="STARFI" style="height: 38px; width: auto; background:#ffffff; padding:3px; border-radius:8px;" class="flex-shrink-0">
                         <div style="min-width: 0;">
                             <div class="d-flex flex-wrap align-items-center gap-2">
                                 <h6 class="modal-title fw-bold mb-0">Guía / Instructivo Paso a Paso — Difusión Masiva WABA</h6>
@@ -491,6 +491,11 @@
                         <a href="../../ver_documento.php?tipo=instructivo_campanas&amp;download=1" class="btn btn-sm fw-bold text-white" style="background-color: #E85B14;">
                             <i class="fa-solid fa-download me-1"></i>Descargar Guía PDF
                         </a>
+                        <?php if (!empty($es_master_manual)): ?>
+                        <a href="../../ver_documento.php?tipo=instructivo_campanas&amp;edicion=sede&amp;download=1" class="btn btn-outline-light btn-sm fw-semibold" style="border-color:#fdba74; color:#fdba74;" title="Descargar instructivo edición Gerente de Sede / Asesor">
+                            <i class="fa-solid fa-file-arrow-down me-1"></i>PDF Sede
+                        </a>
+                        <?php endif; ?>
                         <?php if (!empty($es_rol_manual_pdf_ilustrado)): ?>
                         <a href="../../ver_documento.php?tipo=manual_campanas&amp;download=1" class="btn btn-outline-warning btn-sm fw-semibold" title="Descargar Manual Ilustrado de 8 páginas para <?= !empty($es_master_manual) ? 'MASTER' : 'ADMINISTRADOR' ?>">
                             <i class="fa-solid fa-file-pdf me-1"></i>Manual Ilustrado

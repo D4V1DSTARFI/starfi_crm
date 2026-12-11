@@ -3381,6 +3381,134 @@ if ($con) {
                 !preg_match($forbiddenMasterJargonPdf, $impSrcOt4) &&
                 !preg_match('/(Motivo registrado por MASTER|Rechazo MASTER)/u', $clientModalsDomHtml)
             );
+
+            // =====================================================================
+            // BLOQUE OT-QA-CRM-2026-1211-14 (Expediente #127): Remediación INST5-01 .. INST5-04
+            // =====================================================================
+            echo "\n[OT INST5] Verificando geometría FPDF sin solapamiento (0.0 mm), SetTitle->SetAutoPageBreak, Euro chr(128), 6 PDFs separados, alineación MASTER CI, RBAC Manual Ilustrado y 21 <select> autocomplete=\"off\"...\n";
+
+            $instSvcSrcI5 = (string)file_get_contents($root . '/core/services/CrmInstructivosService.php');
+            $verDocSrcI5  = (string)file_get_contents($root . '/ver_documento.php');
+            $pipeViewI5   = (string)file_get_contents($root . '/modules/pipeline/pipeline.php');
+            $pipeModI5    = (string)file_get_contents($root . '/modules/pipeline/modals_pipeline.php');
+            $campViewI5   = (string)file_get_contents($root . '/modules/campanas/campanas.php');
+            $campModI5    = (string)file_get_contents($root . '/modules/campanas/modals_campanas.php');
+            $wabaModI5    = (string)file_get_contents($root . '/modules/waba_ordenes/modals_waba_ordenes.php');
+
+            // [INST5-01] Geometría Header FPDF (cota inferior del logo 150x75 < Y de docCategory -> 0.0 mm solapamiento), SetTitle() antes de SetAutoPageBreak() y Euro chr(128)
+            $logoHdrImgSz = @getimagesize($root . '/docs/identidad_visual/logos/logo_starfi_pdf.png');
+            $logoAspect   = (is_array($logoHdrImgSz) && !empty($logoHdrImgSz[0])) ? ($logoHdrImgSz[1] / $logoHdrImgSz[0]) : 0.5;
+            $logoGeoOk    = false;
+            if (
+                preg_match('/\$topY\s*=\s*([0-9.]+)\s*;/', $instSvcSrcI5, $mTopY) &&
+                preg_match('/\$logoW\s*=\s*([0-9.]+)\s*;/', $instSvcSrcI5, $mLogoW) &&
+                preg_match('/\$this->SetXY\(\$leftX,\s*([0-9.]+)\)\s*;\s*\$this->SetFont\([\'"]helvetica[\'"],\s*[\'"]B[\'"],\s*8\.0\)/s', $instSvcSrcI5, $mCatY)
+            ) {
+                $logoBottomMm = floatval($mTopY[1]) + (floatval($mLogoW[1]) * $logoAspect);
+                $catTopMm     = floatval($mCatY[1]);
+                $logoGeoOk    = ($logoBottomMm + 1.0 <= $catTopMm);
+            }
+            $posSetTitleI5     = strpos($instSvcSrcI5, '$pdf->SetTitle(');
+            $posAutoPageBrkI5  = strpos($instSvcSrcI5, '$pdf->SetAutoPageBreak(');
+            $euroConvertedByte = starfi_instructivo_pdf_txt("\xE2\x82\xAC");
+
+            qa_check("[INST5-01] Geometría FPDF Header libre de solapamiento (logoBottom + 1.6mm <= docCategory Y), SetTitle() estrictamente antes de SetAutoPageBreak() y símbolo Euro codificado con chr(128)",
+                $logoGeoOk === true &&
+                $posSetTitleI5 !== false &&
+                $posAutoPageBrkI5 !== false &&
+                $posSetTitleI5 < $posAutoPageBrkI5 &&
+                $euroConvertedByte === chr(128)
+            );
+
+            // [INST5-02] Separación física de los 6 PDFs estáticos en docs/guias/ (pipeline master != pipeline sede) y alineación 1:1 del rol MASTER CI en #modalInstructivoPipeline
+            $specPipeMasterI5 = CrmInstructivosService::getGuideSpec('pipeline', 'master');
+            $specPipeSedeI5   = CrmInstructivosService::getGuideSpec('pipeline', 'sede');
+            $sixPdfPathsI5 = [
+                'waba_sede'   => CrmInstructivosService::ensureStaticPdfFile('waba_ordenes', 'sede'),
+                'waba_master' => CrmInstructivosService::ensureStaticPdfFile('waba_ordenes', 'master'),
+                'camp_sede'   => CrmInstructivosService::ensureStaticPdfFile('campanas', 'sede'),
+                'camp_master' => CrmInstructivosService::ensureStaticPdfFile('campanas', 'master'),
+                'pipe_sede'   => CrmInstructivosService::ensureStaticPdfFile('pipeline', 'sede'),
+                'pipe_master' => CrmInstructivosService::ensureStaticPdfFile('pipeline', 'master'),
+            ];
+            $uniqueBasenamesI5 = [];
+            $allSixPdfsValid   = true;
+            foreach ($sixPdfPathsI5 as $pPdfI5) {
+                if (!$pPdfI5 || !is_file($pPdfI5) || substr((string)file_get_contents($pPdfI5), 0, 5) !== '%PDF-') {
+                    $allSixPdfsValid = false;
+                } else {
+                    $uniqueBasenamesI5[basename($pPdfI5)] = true;
+                }
+            }
+
+            // Renderizar modals_pipeline.php simulando usuario 'Carlos' (id=13, rol='MASTER CI', $is_master=true) -> debe renderizar 'GERENTE DE SEDE / ASESOR'
+            $agente_id = 13;
+            $rol_agente = 'MASTER CI';
+            $id_sede_agente = 0;
+            $is_master = true;
+            $is_operador = false;
+            $sedes = [['id' => 1, 'nombre_sede' => 'Sede Central']];
+            ob_start();
+            include $root . '/modules/pipeline/modals_pipeline.php';
+            $pipeModMasterCiDom = (string)ob_get_clean();
+
+            qa_check("[INST5-02] Separación física de los 6 PDFs estáticos en docs/guias/ (Instructivo_Pipeline_Kanban_Cotizador_Master_STARFI_CRM.pdf != Sede) y rol MASTER CI alineado 1:1 en GERENTE DE SEDE / ASESOR",
+                $allSixPdfsValid === true &&
+                count($uniqueBasenamesI5) === 6 &&
+                ($specPipeMasterI5['filename'] ?? '') === 'Instructivo_Pipeline_Kanban_Cotizador_Master_STARFI_CRM.pdf' &&
+                ($specPipeSedeI5['filename'] ?? '') === 'Instructivo_Pipeline_Kanban_Cotizador_PDF_STARFI_CRM.pdf' &&
+                ($specPipeMasterI5['code'] ?? '') === 'GUI-CRM-PIPE-MASTER-2026' &&
+                ($specPipeSedeI5['code'] ?? '') === 'GUI-CRM-PIPE-KANBAN-2026' &&
+                strpos($pipeModMasterCiDom, 'GERENTE DE SEDE / ASESOR') !== false &&
+                strpos($pipeModMasterCiDom, 'MASTER / DIRECCIÓN COMERCIAL') === false &&
+                strpos($pipeModMasterCiDom, 'edicion=sede&amp;download=1') === false
+            );
+
+            // [INST5-03] Guardia hasPermission('manuales') en campanas.php, botón PDF Sede para MASTER en los 3 modales y normalización de $formato_req ('html' | 'pdf') antes de registrar_auditoria()
+            $posFmtNormI5 = strpos($verDocSrcI5, "? 'html' : 'pdf';");
+            $posAudInstI5 = strpos($verDocSrcI5, "'CONSULTAR_INSTRUCTIVO_MODULO'");
+
+            qa_check("[INST5-03] campanas.php exige hasPermission('manuales') en Manual Ilustrado, los 3 modales ofrecen descarga PDF Sede a MASTER y ver_documento.php normaliza format ('html'|'pdf') antes de registrar_auditoria()",
+                strpos($campViewI5, "hasPermission('manuales')") !== false &&
+                strpos($wabaModI5, 'instructivo_waba_ordenes&amp;edicion=sede&amp;download=1') !== false &&
+                strpos($campModI5, 'instructivo_campanas&amp;edicion=sede&amp;download=1') !== false &&
+                strpos($pipeModI5, 'instructivo_pipeline&amp;edicion=sede&amp;download=1') !== false &&
+                $posFmtNormI5 !== false &&
+                $posAudInstI5 !== false &&
+                $posFmtNormI5 < $posAudInstI5
+            );
+
+            // [INST5-04] 100% autocomplete="off" en <input|select|textarea> de pipeline y campanas (incluidos los 21 <select>) + pastilla blanca redondeada en isologo_ni.png sobre fondos #0F172A
+            $missingAutoPipeCamp = [];
+            foreach ([
+                'pipeline.php'        => $pipeViewI5,
+                'modals_pipeline.php' => $pipeModI5,
+                'campanas.php'        => $campViewI5,
+                'modals_campanas.php' => $campModI5,
+            ] as $fNameI5 => $fSrcI5) {
+                if (preg_match_all('/<(input|select|textarea)\b[^>]*>/i', $fSrcI5, $mCtrlI5)) {
+                    foreach ($mCtrlI5[0] as $tagI5) {
+                        if (preg_match('/\btype\s*=\s*["\'](?:hidden|checkbox|radio)["\']/i', $tagI5)) {
+                            continue;
+                        }
+                        if (stripos($tagI5, 'autocomplete="off"') === false) {
+                            $missingAutoPipeCamp[] = $fNameI5 . ':' . trim($tagI5);
+                        }
+                    }
+                }
+            }
+            $htmlGuidePillI5 = is_array($specPipeSedeI5)
+                ? CrmInstructivosService::renderOfflineHtmlGuide($specPipeSedeI5, 'ver_documento.php?tipo=instructivo_pipeline', 'ver_documento.php?tipo=instructivo_pipeline&download=1')
+                : '';
+
+            qa_check("[INST5-04] 100% de <input>, <select> (21/21) y <textarea> interactivos en pipeline y campanas incluyen autocomplete=\"off\", e isologo_ni.png aplica pastilla blanca redondeada sobre cabeceras #0F172A",
+                empty($missingAutoPipeCamp) &&
+                strpos($wabaModI5, 'background:#ffffff; padding:3px; border-radius:8px;') !== false &&
+                strpos($campModI5, 'background:#ffffff; padding:3px; border-radius:8px;') !== false &&
+                strpos($pipeModI5, 'background:#ffffff; padding:3px; border-radius:8px;') !== false &&
+                strpos($htmlGuidePillI5, 'background:#ffffff; padding:3px; border-radius:8px;') !== false,
+                implode(' | ', $missingAutoPipeCamp)
+            );
         } finally {
             if (is_file($tmpFakeMimeFile)) {
                 @unlink($tmpFakeMimeFile);

@@ -359,7 +359,7 @@ if ($con) {
                         <i class="fa-solid fa-filter-circle-dollar me-1"></i> PIPELINE USD
                     </span>
                     <?php if ($is_master): ?>
-                        <select id="pipeFilterSede" class="form-select form-select-sm pipeline-filter-control"
+                        <select id="pipeFilterSede" class="form-select form-select-sm pipeline-filter-control" autocomplete="off"
                             style="width:auto; min-width:190px;">
                             <option value="0">🌎 Todas las Sedes</option>
                             <?php foreach ($sedes as $s): ?>
@@ -374,7 +374,7 @@ if ($con) {
                     <?php endif; ?>
 
                     <?php if (!$is_operador): ?>
-                        <select id="pipeFilterAgente" class="form-select form-select-sm pipeline-filter-control"
+                        <select id="pipeFilterAgente" class="form-select form-select-sm pipeline-filter-control" autocomplete="off"
                             style="width:auto; min-width:185px;">
                             <option value="0">👥 Todos los Asesores</option>
                         </select>
@@ -382,7 +382,7 @@ if ($con) {
                         <input type="hidden" id="pipeFilterAgente" value="<?= intval($agente_id) ?>">
                     <?php endif; ?>
 
-                    <select id="pipeFilterPeriodo" class="form-select form-select-sm pipeline-filter-control"
+                    <select id="pipeFilterPeriodo" class="form-select form-select-sm pipeline-filter-control" autocomplete="off"
                         style="width:auto;">
                         <option value="30d">Últimos 30 días</option>
                         <option value="90d" selected>Últimos 90 días</option>

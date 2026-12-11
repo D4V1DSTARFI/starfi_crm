@@ -13,7 +13,7 @@ $rol_agente = strtoupper(trim($agente['rol'] ?? 'AGENTE'));
 $id_sede_agente = intval($agente['id_sede'] ?? 0);
 $es_global = ($id_agente === 1 || $rol_agente === 'MASTER' || $rol_agente === 'MASTER CI' || ($rol_agente === 'ADMIN' && $id_sede_agente === 0));
 $es_master_manual = ($id_agente === 1 || $rol_agente === 'MASTER');
-$es_rol_manual_pdf_ilustrado = ($es_master_manual || $rol_agente === 'ADMINISTRADOR' || $rol_agente === 'ADMIN');
+$es_rol_manual_pdf_ilustrado = ($es_master_manual || (($rol_agente === 'ADMINISTRADOR' || $rol_agente === 'ADMIN') && hasPermission('manuales')));
 $puede_ver_manual_campanas = true;
 ?>
 <!DOCTYPE html>
@@ -519,7 +519,7 @@ $puede_ver_manual_campanas = true;
                             </div>
                             <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
                                 <div class="d-flex align-items-center gap-2">
-                                    <select id="selectSedeActiva" class="form-select sede-selector-pill"
+                                    <select id="selectSedeActiva" class="form-select sede-selector-pill" autocomplete="off"
                                         style="max-width: 280px;" onchange="cambiarSedeActiva()" <?= !$es_global ? 'disabled title="Tu usuario está vinculado exclusivamente a tu sede asignada"' : '' ?>>
                                         <option value="0">-- Seleccione una Sede Emisora --</option>
                                     </select>
@@ -661,7 +661,7 @@ $puede_ver_manual_campanas = true;
                                                     <i class="fa-solid fa-plus-circle me-1"></i>Crear / Clonar
                                                 </button>
                                             </div>
-                                            <select id="campTemplate" class="form-select form-select-sm"
+                                            <select id="campTemplate" class="form-select form-select-sm" autocomplete="off"
                                                 onchange="cambiarPlantillaSeleccionada()">
                                                 <option value="starfi_difusion_directa" data-lang="es">
                                                     starfi_difusion_directa (ES)</option>
@@ -801,7 +801,7 @@ $puede_ver_manual_campanas = true;
                                     <!-- Filtros rápidos de audiencia -->
                                     <div class="row g-2 mb-2">
                                         <div class="col-12 col-sm-5">
-                                            <select id="filtroAudienciaOrigen" class="form-select form-select-sm"
+                                            <select id="filtroAudienciaOrigen" class="form-select form-select-sm" autocomplete="off"
                                                 onchange="filtrarAudiencia()">
                                                 <option value="SEDE" selected>Clientes de esta Sede</option>
                                                 <?php if ($es_global): ?>
@@ -811,7 +811,7 @@ $puede_ver_manual_campanas = true;
                                             </select>
                                         </div>
                                         <div class="col-12 col-sm-4">
-                                            <select id="filtroAudienciaEtiqueta" class="form-select form-select-sm"
+                                            <select id="filtroAudienciaEtiqueta" class="form-select form-select-sm" autocomplete="off"
                                                 onchange="filtrarAudiencia()">
                                                 <option value="">Todas las etiquetas</option>
                                             </select>
@@ -991,7 +991,7 @@ $puede_ver_manual_campanas = true;
                                                 </div>
                                                 <div class="col-7">
                                                     <label class="form-label small fw-bold text-dark mb-1" style="font-size: 0.72rem;">Acción Automática en Cron</label>
-                                                    <select id="campDripAccion" class="form-select form-select-sm fw-semibold" onchange="toggleBoxCampDripConfig()">
+                                                    <select id="campDripAccion" class="form-select form-select-sm fw-semibold" autocomplete="off" onchange="toggleBoxCampDripConfig()">
                                                         <option value="ASIGNAR_ASESOR">👤 Asignar a Vendedor (Round-Robin)</option>
                                                         <option value="REIMPACTAR_PLANTILLA">📲 Re-impactar con Plantilla Meta</option>
                                                         <option value="AMBOS" selected>🚀 Re-impactar + Asignar a Vendedor</option>
@@ -1002,7 +1002,7 @@ $puede_ver_manual_campanas = true;
                                                 <div class="row g-2">
                                                     <div class="col-12 col-sm-5">
                                                         <label class="form-label small fw-bold text-dark mb-1" style="font-size: 0.72rem;">Plantilla Seguimiento</label>
-                                                        <select id="campDripTemplate" class="form-select form-select-sm">
+                                                        <select id="campDripTemplate" class="form-select form-select-sm" autocomplete="off">
                                                             <option value="starfi_difusion_directa">starfi_difusion_directa</option>
                                                         </select>
                                                     </div>

@@ -274,7 +274,7 @@ if ($exp_id > 0 || $tipo === 'expediente' || $tipo === 'expediente_legacy') {
         exit('Instructivo no encontrado.');
     }
 
-    $formato_req = strtolower(trim((string)($_GET['format'] ?? 'pdf')));
+    $formato_req = (strtolower(trim((string)($_GET['format'] ?? 'pdf'))) === 'html') ? 'html' : 'pdf';
     registrar_auditoria(
         $modulo_perm,
         'CONSULTAR_INSTRUCTIVO_MODULO',

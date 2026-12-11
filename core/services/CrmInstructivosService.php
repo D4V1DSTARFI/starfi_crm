@@ -19,16 +19,16 @@ if (!function_exists('starfi_instructivo_pdf_txt')) {
     {
         $clean = str_replace(
             ["\xE2\x82\xAC", "\xE2\x80\x93", "\xE2\x80\x94", "\xE2\x80\x9C", "\xE2\x80\x9D", "\xE2\x80\x98", "\xE2\x80\x99", "\xE2\x80\xA2", "\xE2\x86\x92"],
-            ['EUR', '-', '-', '"', '"', "'", "'", '*', '->'],
+            ['__STARFI_EURO__', '-', '-', '"', '"', "'", "'", '*', '->'],
             $utf8
         );
         if (function_exists('iconv')) {
             $conv = @iconv('UTF-8', 'Windows-1252//TRANSLIT//IGNORE', $clean);
             if ($conv !== false) {
-                return $conv;
+                return str_replace('__STARFI_EURO__', chr(128), $conv);
             }
         }
-        return utf8_decode($clean);
+        return str_replace('__STARFI_EURO__', chr(128), utf8_decode($clean));
     }
 }
 
@@ -53,22 +53,23 @@ if (!class_exists('StarfiInstructivoOficialPDF')) {
             $this->Rect(0, 4.0, 66.0, 1.4, 'F');
 
             $leftX = 13.0;
-            $topY = 9.5;
+            $topY  = 8.5;
+            $logoW = 27.0; // logo_starfi_pdf.png = 150x75 px (2:1) -> alto físico 13.5 mm (Y = 8.5..22.0 mm, 0.0 mm colisión)
 
             if ($this->headerLogoPath !== '' && is_file($this->headerLogoPath)) {
                 try {
-                    $this->Image($this->headerLogoPath, $leftX, $topY, 40.0);
+                    $this->Image($this->headerLogoPath, $leftX, $topY, $logoW);
                 } catch (Throwable $eImg) {
                     // Respaldo tipográfico si no se pudiera renderizar imagen
                 }
             }
 
-            $this->SetXY($leftX, 22.0);
+            $this->SetXY($leftX, 23.6);
             $this->SetFont('helvetica', 'B', 8.0);
             $this->SetTextColor(232, 91, 20);
             $this->Cell(108.0, 4.2, starfi_instructivo_pdf_txt($this->docCategory), 0, 1, 'L');
 
-            $this->SetX($leftX);
+            $this->SetXY($leftX, 27.8);
             $this->SetFont('helvetica', 'B', 11.2);
             $this->SetTextColor(15, 23, 42);
             $this->Cell(116.0, 5.2, starfi_instructivo_pdf_txt($this->docTitle), 0, 1, 'L');
@@ -79,27 +80,27 @@ if (!class_exists('StarfiInstructivoOficialPDF')) {
             $this->SetFillColor(248, 250, 252);
             $this->SetDrawColor(203, 213, 225);
             $this->SetLineWidth(0.25);
-            $this->Rect($boxX, 9.5, $boxW, 21.5, 'DF');
+            $this->Rect($boxX, 8.5, $boxW, 23.5, 'DF');
 
-            $this->SetXY($boxX + 2.5, 11.0);
+            $this->SetXY($boxX + 2.5, 10.6);
             $this->SetFont('helvetica', 'B', 8.2);
             $this->SetTextColor(26, 54, 93);
-            $this->Cell($boxW - 5.0, 4.4, starfi_instructivo_pdf_txt('Código: ' . $this->docCode), 0, 1, 'R');
+            $this->Cell($boxW - 5.0, 4.6, starfi_instructivo_pdf_txt('Código: ' . $this->docCode), 0, 1, 'R');
 
             $this->SetX($boxX + 2.5);
             $this->SetFont('helvetica', 'B', 7.8);
             $this->SetTextColor(232, 91, 20);
-            $this->Cell($boxW - 5.0, 4.2, starfi_instructivo_pdf_txt('Perfil: ' . $this->docEdition), 0, 1, 'R');
+            $this->Cell($boxW - 5.0, 4.4, starfi_instructivo_pdf_txt('Perfil: ' . $this->docEdition), 0, 1, 'R');
 
             $this->SetX($boxX + 2.5);
             $this->SetFont('helvetica', '', 7.4);
             $this->SetTextColor(100, 116, 139);
-            $this->Cell($boxW - 5.0, 4.0, starfi_instructivo_pdf_txt('Modo: 100% Offline LAN · Ed. Dic 2026'), 0, 1, 'R');
+            $this->Cell($boxW - 5.0, 4.2, starfi_instructivo_pdf_txt('Modo: 100% Offline LAN · Ed. Dic 2026'), 0, 1, 'R');
 
             $this->SetDrawColor(226, 232, 240);
             $this->SetLineWidth(0.35);
-            $this->Line(13.0, 34.0, $pageW - 13.0, 34.0);
-            $this->SetY(38.0);
+            $this->Line(13.0, 35.2, $pageW - 13.0, 35.2);
+            $this->SetY(39.0);
         }
 
         public function Footer()
@@ -306,14 +307,17 @@ class CrmInstructivosService
         }
 
         if ($mod === 'pipeline' || $mod === 'instructivo_pipeline') {
+            $isMasterPipe = ($ed === 'master');
             return [
                 'slug'        => 'pipeline',
                 'edicion'     => $ed,
-                'filename'    => 'Instructivo_Pipeline_Kanban_Cotizador_PDF_STARFI_CRM.pdf',
-                'code'        => 'GUI-CRM-PIPE-KANBAN-2026',
+                'filename'    => $isMasterPipe
+                    ? 'Instructivo_Pipeline_Kanban_Cotizador_Master_STARFI_CRM.pdf'
+                    : 'Instructivo_Pipeline_Kanban_Cotizador_PDF_STARFI_CRM.pdf',
+                'code'        => $isMasterPipe ? 'GUI-CRM-PIPE-MASTER-2026' : 'GUI-CRM-PIPE-KANBAN-2026',
                 'category'    => 'GUÍA COMERCIAL DE VENTAS Y COTIZACIÓN',
                 'title'       => 'Embudo de Ventas (Pipeline Kanban) y Cotizador PDF',
-                'edition_lbl' => ($ed === 'master') ? 'MASTER / DIRECCIÓN COMERCIAL' : 'GERENTE DE SEDE / ASESOR',
+                'edition_lbl' => $isMasterPipe ? 'MASTER / DIRECCIÓN COMERCIAL' : 'GERENTE DE SEDE / ASESOR',
                 'summary'     => 'Guía operativa paso a paso para gestionar oportunidades comerciales en el Tablero Kanban en USD, sincronizar conversaciones de WhatsApp, emitir propuestas formales con el Cotizador Rápido PDF membretado por sede y cerrar ventas con seguimiento de Agenda Comercial.',
                 'sections'    => [
                     [
@@ -322,7 +326,9 @@ class CrmInstructivosService
                         'bullets' => [
                             'Franja Superior de KPIs: monitoree al instante el Pipeline Activo (USD) junto a su valor Ponderado por probabilidad, las Ventas Ganadas (USD), la Tasa de Cierre (%) y el Ticket Promedio por oportunidad.',
                             '6 Columnas Operativas: Nuevo Lead (Prob. 20%), Cotizado (Prob. 45%), En Negociación (Prob. 70%), Pago Pendiente (Prob. 90%), Ganado (100% venta cerrada) y Perdido (0% con registro de motivo de pérdida).',
-                            'Filtros Contextuales: filtre por asesor, rango temporal (30 días, 90 días, mes actual o histórico) o busque en vivo por nombre del cliente, teléfono WhatsApp o producto cotizado.',
+                            $isMasterPipe
+                                ? 'Filtro Global Multi-Sede y Supervisión: seleccione "Todas las Sedes" o una sucursal específica en la barra superior, audite por asesor responsable, rango temporal (30 días, 90 días, mes actual o histórico) o busque en vivo por cliente, teléfono WhatsApp o producto cotizado.'
+                                : 'Filtros Contextuales de Sede: filtre por asesor, rango temporal (30 días, 90 días, mes actual o histórico) o busque en vivo por nombre del cliente, teléfono WhatsApp o producto cotizado.',
                         ],
                     ],
                     [
@@ -371,7 +377,6 @@ class CrmInstructivosService
         $pdf = new StarfiInstructivoOficialPDF('P', 'mm', 'A4');
         $pdf->AliasNbPages();
         $pdf->SetMargins(13.0, 14.0, 13.0);
-        $pdf->SetAutoPageBreak(true, 22.0);
 
         $pdf->headerLogoPath = is_file($headerLogo) ? $headerLogo : '';
         $pdf->sealLogoPath   = is_file($sealLogo) ? $sealLogo : '';
@@ -380,9 +385,11 @@ class CrmInstructivosService
         $pdf->docEdition     = (string)($spec['edition_lbl'] ?? 'SEDE');
         $pdf->docCode        = (string)($spec['code'] ?? 'GUI-CRM-2026');
 
+        // ORDEN CRÍTICO FPDF (CHK-UIX-03): SetTitle/SetAuthor/SetCreator estrictamente ANTES de SetAutoPageBreak()
         $pdf->SetTitle(starfi_instructivo_pdf_txt($pdf->docTitle . ' — ' . $pdf->docEdition));
         $pdf->SetAuthor(starfi_instructivo_pdf_txt('STARFI CRM'));
         $pdf->SetCreator(starfi_instructivo_pdf_txt('STARFI CRM Offline Guide Engine'));
+        $pdf->SetAutoPageBreak(true, 22.0);
 
         $pdf->AddPage();
 
@@ -743,7 +750,7 @@ class CrmInstructivosService
 <body>
     <div class="toolbar-offline">
         <div class="brand-pill">
-            <img src="docs/identidad_visual/logos/isologo_ni.png" alt="Starfi" style="height: 22px; width: auto;">
+            <img src="docs/identidad_visual/logos/isologo_ni.png" alt="Starfi" style="height: 26px; width: auto; background:#ffffff; padding:3px; border-radius:8px;">
             <span>Centro Contextual de Guías Operativas · 100% Offline LAN</span>
         </div>
         <div class="actions">

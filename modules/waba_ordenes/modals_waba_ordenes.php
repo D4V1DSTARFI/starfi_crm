@@ -751,7 +751,7 @@ $specGuideWaba = CrmInstructivosService::getGuideSpec('waba_ordenes', !empty($es
         <div class="modal-content border-0 shadow-lg" style="border-radius: 16px;">
             <div class="modal-header text-white py-3 px-3 px-md-4 d-flex flex-wrap align-items-center justify-content-between" style="gap: 10px; background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); border-bottom: 3px solid #E85B14; border-radius: 16px 16px 0 0;">
                 <div class="d-flex align-items-center gap-3" style="min-width: 0; flex: 1 1 280px;">
-                    <img src="../../docs/identidad_visual/logos/isologo_ni.png" alt="STARFI" style="height: 36px; width: auto;" class="flex-shrink-0">
+                    <img src="../../docs/identidad_visual/logos/isologo_ni.png" alt="STARFI" style="height: 38px; width: auto; background:#ffffff; padding:3px; border-radius:8px;" class="flex-shrink-0">
                     <div style="min-width: 0;">
                         <div class="d-flex flex-wrap align-items-center gap-2">
                             <h5 class="modal-title fw-bold mb-0" style="font-size: 1.05rem;">
