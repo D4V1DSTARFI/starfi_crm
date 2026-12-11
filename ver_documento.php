@@ -34,7 +34,8 @@ $tipo = trim((string)($_GET['tipo'] ?? ''));
 $file = basename((string)($_GET['file'] ?? ''));
 $exp_id = intval($_GET['id'] ?? 0);
 
-if ($exp_id <= 0 && $tipo !== 'manual_campanas' && ($file === '' || $file === '.' || $file === '..' || strpos($file, '.htaccess') !== false || strpos($file, '.gitkeep') !== false)) {
+$tipos_instructivo = ['instructivo_waba_ordenes', 'instructivo_campanas', 'instructivo_pipeline'];
+if ($exp_id <= 0 && $tipo !== 'manual_campanas' && !in_array($tipo, $tipos_instructivo, true) && ($file === '' || $file === '.' || $file === '..' || strpos($file, '.htaccess') !== false || strpos($file, '.gitkeep') !== false)) {
     http_response_code(400);
     exit('Archivo inválido.');
 }
@@ -226,6 +227,82 @@ if ($exp_id > 0 || $tipo === 'expediente' || $tipo === 'expediente_legacy') {
     if (!$cand || !$baseGuias || strpos($cand, $baseGuias) !== 0 || !is_file($cand)) {
         http_response_code(404);
         exit('Manual PDF no encontrado.');
+    }
+    $target_path = $cand;
+} elseif (in_array($tipo, $tipos_instructivo, true)) {
+    require_once __DIR__ . '/core/services/CrmInstructivosService.php';
+
+    $perm_map = [
+        'instructivo_waba_ordenes' => 'waba_ordenes',
+        'instructivo_campanas'     => 'campanas',
+        'instructivo_pipeline'     => 'pipeline',
+    ];
+    $modulo_perm = $perm_map[$tipo];
+    $es_rol_master = ($agente_id === 1 || $rol === 'MASTER');
+
+    if (!$es_rol_master && !hasPermission($modulo_perm)) {
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Acceso denegado: no posee autorización para consultar el instructivo de este módulo.');
+    }
+
+    $edicion_req = strtolower(trim((string)($_REQUEST['edicion'] ?? '')));
+    if (!$es_rol_master && $edicion_req === 'master') {
+        registrar_auditoria(
+            $modulo_perm,
+            'DENEGAR_ACCESO_INSTRUCTIVO_MASTER',
+            "Intento bloqueado (HTTP 403) de consulta de instructivo edición MASTER en {$modulo_perm} desde rol {$rol}",
+            null,
+            ['tipo' => $tipo, 'edicion_solicitada' => $edicion_req, 'rol_usuario' => $rol],
+            $con,
+            $agente_id,
+            $user_sede > 0 ? $user_sede : null
+        );
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Acceso denegado: la edición MASTER está restringida exclusivamente al rol MASTER.');
+    }
+
+    $edicion_efectiva = ($es_rol_master && ($edicion_req === '' || $edicion_req === 'master')) ? 'master' : 'sede';
+    if ($tipo === 'instructivo_pipeline' && $edicion_req === '') {
+        $edicion_efectiva = $es_rol_master ? 'master' : 'sede';
+    }
+
+    $specGuide = CrmInstructivosService::getGuideSpec($modulo_perm, $edicion_efectiva);
+    if (!$specGuide) {
+        http_response_code(404);
+        exit('Instructivo no encontrado.');
+    }
+
+    $formato_req = strtolower(trim((string)($_GET['format'] ?? 'pdf')));
+    registrar_auditoria(
+        $modulo_perm,
+        'CONSULTAR_INSTRUCTIVO_MODULO',
+        "Consulta de instructivo contextual ({$formato_req}) de {$modulo_perm} [edición {$edicion_efectiva}]",
+        null,
+        ['tipo' => $tipo, 'edicion' => $edicion_efectiva, 'formato' => $formato_req, 'rol_usuario' => $rol],
+        $con,
+        $agente_id,
+        $user_sede > 0 ? $user_sede : null
+    );
+
+    if ($formato_req === 'html') {
+        $qsEd = ($edicion_req !== '') ? ('&edicion=' . rawurlencode($edicion_efectiva)) : '';
+        $inlineUrl   = 'ver_documento.php?tipo=' . rawurlencode($tipo) . $qsEd;
+        $downloadUrl = $inlineUrl . '&download=1';
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, no-store, max-age=0');
+        header('Content-Type: text/html; charset=utf-8');
+        echo CrmInstructivosService::renderOfflineHtmlGuide($specGuide, $inlineUrl, $downloadUrl);
+        exit;
+    }
+
+    $pdfAbs = CrmInstructivosService::ensureStaticPdfFile($modulo_perm, $edicion_efectiva);
+    $baseGuias = realpath(__DIR__ . '/docs/guias');
+    $cand = ($pdfAbs && $baseGuias) ? realpath($pdfAbs) : false;
+    if (!$cand || !$baseGuias || strpos($cand, $baseGuias) !== 0 || !is_file($cand)) {
+        http_response_code(404);
+        exit('Archivo PDF del instructivo no disponible.');
     }
     $target_path = $cand;
 } else {

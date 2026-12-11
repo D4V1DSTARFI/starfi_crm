@@ -390,7 +390,7 @@ function renderSidebar($active = '') {
     echo '    <aside class="sidebar" id="sidebar">';
     echo '        <div class="sidebar-header">';
     echo '            <a href="../../index.php" class="logo" style="cursor: pointer; text-decoration: none; display: flex; align-items: center; gap: 10px; color: inherit;">';
-    echo '                <img src="../../docs/identidad_visual/logos/isologo.png" alt="STARFI" style="height: 30px;">';
+    echo '                <img src="../../docs/identidad_visual/logos/isologo_ni.png" alt="STARFI" style="height: 30px;">';
     echo '                <span>STARFI CRM</span>';
     echo '            </a>';
     echo '            <button type="button" class="btn btn-sm text-secondary d-lg-none p-1 ms-auto" onclick="document.body.classList.remove(\'sidebar-mobile-open\')" aria-label="Cerrar menú lateral" title="Cerrar menú">';

@@ -16,7 +16,7 @@
                     <form id="formProfileDirectorio" autocomplete="off" onsubmit="return false;" class="profile-data-col d-flex flex-column h-100 p-0" style="width: 45%; background-color: #ffffff; border-right: 1px solid rgba(0,0,0,0.06);">
                         <div class="p-4 flex-grow-1 overflow-auto">
                             <div class="profile-avatar-large">
-                                <img id="profAvatarImg" src="../../docs/identidad_visual/logos/isologo.png" alt="Avatar">
+                                <img id="profAvatarImg" src="../../docs/identidad_visual/logos/isologo_ni.png" alt="Avatar">
                                 <div>
                                     <h4 class="brand-font fw-bold mb-1" id="profTitleName" style="color: #37414A;">Nombre Cliente</h4>
                                     <span class="badge bg-light text-secondary border" id="profTitleId">ID: CLI-000</span>

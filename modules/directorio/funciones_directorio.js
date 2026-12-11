@@ -62,7 +62,7 @@ function getDirectorioAvatarSvg(name, bg, fg) {
         ctx.fillText(initials, 32, 33);
         return canvas.toDataURL('image/png');
     }
-    return '../../docs/identidad_visual/logos/isologo.png';
+    return '../../docs/identidad_visual/logos/isologo_ni.png';
 }
 
 function renderProfileTagsUI(disabled) {

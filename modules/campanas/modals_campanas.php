@@ -464,35 +464,36 @@
             <div class="modal-content border-0 shadow-lg" style="border-radius: 16px;">
                 <div class="modal-header text-white py-3 px-3 px-md-4 d-flex flex-wrap align-items-center justify-content-between" style="gap: 10px; background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%); border-bottom: 3px solid #E85B14; border-radius: 16px 16px 0 0;">
                     <div class="d-flex align-items-center gap-3" style="min-width: 0; flex: 1 1 280px;">
-                        <div class="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0" style="width: 42px; height: 42px; background: rgba(232, 91, 20, 0.22); border: 1px solid #E85B14; color: #FDBA74;">
-                            <i class="fa-solid <?= !empty($es_master_manual) ? 'fa-crown' : 'fa-store' ?> fs-5"></i>
-                        </div>
+                        <img src="../../docs/identidad_visual/logos/isologo_ni.png" alt="STARFI" style="height: 38px; width: auto;" class="flex-shrink-0">
                         <div style="min-width: 0;">
                             <div class="d-flex flex-wrap align-items-center gap-2">
-                                <h6 class="modal-title fw-bold mb-0">Manual Paso a Paso — Difusión Masiva WABA</h6>
+                                <h6 class="modal-title fw-bold mb-0">Guía / Instructivo Paso a Paso — Difusión Masiva WABA</h6>
                                 <span class="badge" style="background-color: #E85B14; font-size: 0.68rem;">
-                                    Edición Rol: <?= !empty($es_master_manual) ? 'MASTER (Global Multi-Sede)' : 'ADMINISTRADOR (Sede)' ?>
+                                    Edición Rol: <?= !empty($es_master_manual) ? 'MASTER (Global Multi-Sede)' : 'GERENTE DE SEDE / ASESOR' ?>
                                 </span>
                             </div>
                             <small class="text-white-50 d-block">
                                 <?php if (!empty($es_master_manual)): ?>
-                                    Gobierno global de todas las líneas WABA, cuotas multi-sede, clonación maestra de plantillas y conciliación financiera.
+                                    Gobierno global WABA, cuotas multi-sede, clonador maestro y control en caliente (Pausar, Reanudar y Anular).
                                 <?php else: ?>
-                                    Guía práctica personalizada para gestionar de forma segura las campañas, audiencias y ventas de tu sede asignada.
+                                    Guía práctica 100% Offline LAN para crear campañas, usar Pausar/Reanudar/Anular en vivo y cerrar ventas en tu sede.
                                 <?php endif; ?>
                             </small>
                         </div>
                     </div>
                     <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
-                        <a href="../../ver_documento.php?tipo=manual_campanas" target="_blank" rel="noopener" class="btn btn-outline-light btn-sm fw-semibold">
-                            <i class="fa-solid fa-up-right-from-square me-1"></i>Abrir PDF
+                        <a href="../../ver_documento.php?tipo=instructivo_campanas&amp;format=html" target="_blank" rel="noopener" class="btn btn-outline-light btn-sm fw-semibold">
+                            <i class="fa-solid fa-print me-1"></i>Guía HTML Offline
                         </a>
-                        <a href="../../ver_documento.php?tipo=manual_campanas&amp;download=1" class="btn btn-sm fw-bold text-white" style="background-color: #E85B14;">
-                            <i class="fa-solid fa-file-pdf me-1"></i>Descargar PDF (<?= !empty($es_master_manual) ? 'Master' : 'Administrador' ?>)
+                        <a href="../../ver_documento.php?tipo=instructivo_campanas" target="_blank" rel="noopener" class="btn btn-outline-info btn-sm fw-semibold">
+                            <i class="fa-solid fa-up-right-from-square me-1"></i>Abrir Guía PDF
                         </a>
-                        <?php if (!empty($es_master_manual)): ?>
-                        <a href="../../ver_documento.php?tipo=manual_campanas&amp;edicion=administrador&amp;download=1" class="btn btn-outline-warning btn-sm fw-semibold" title="Descargar la versión del manual para entregar a Administradores de Sede">
-                            <i class="fa-solid fa-download me-1"></i>PDF Sede
+                        <a href="../../ver_documento.php?tipo=instructivo_campanas&amp;download=1" class="btn btn-sm fw-bold text-white" style="background-color: #E85B14;">
+                            <i class="fa-solid fa-download me-1"></i>Descargar Guía PDF
+                        </a>
+                        <?php if (!empty($es_rol_manual_pdf_ilustrado)): ?>
+                        <a href="../../ver_documento.php?tipo=manual_campanas&amp;download=1" class="btn btn-outline-warning btn-sm fw-semibold" title="Descargar Manual Ilustrado de 8 páginas para <?= !empty($es_master_manual) ? 'MASTER' : 'ADMINISTRADOR' ?>">
+                            <i class="fa-solid fa-file-pdf me-1"></i>Manual Ilustrado
                         </a>
                         <?php endif; ?>
                         <button type="button" class="btn-close btn-close-white ms-1" data-bs-dismiss="modal" aria-label="Cerrar"></button>
@@ -524,17 +525,22 @@
                         </li>
                         <li class="nav-item" role="presentation">
                             <button class="nav-link fw-bold py-1.5 px-3" data-bs-toggle="pill" data-bs-target="#manTab5" type="button" role="tab">
-                                5. Aprobar &amp; Cola en Vivo
+                                5. Aprobar &amp; Control en Vivo
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-bold py-1.5 px-3" data-bs-toggle="pill" data-bs-target="#manTabHotControl" type="button" role="tab">
+                                6. Pausar, Reanudar &amp; Anular
                             </button>
                         </li>
                         <li class="nav-item" role="presentation">
                             <button class="nav-link fw-bold py-1.5 px-3" data-bs-toggle="pill" data-bs-target="#manTab6" type="button" role="tab">
-                                6. Plantillas con IA
+                                7. Plantillas con IA
                             </button>
                         </li>
                         <li class="nav-item" role="presentation">
                             <button class="nav-link fw-bold py-1.5 px-3" data-bs-toggle="pill" data-bs-target="#manTab7" type="button" role="tab">
-                                7. Auditoría 360° &amp; Estados
+                                8. Auditoría 360° &amp; Estados
                             </button>
                         </li>
                     </ul>
@@ -630,7 +636,35 @@
                             </div>
                             <div class="row g-2 small">
                                 <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>① y ② Doble Llave de Seguridad:</strong> En la tabla de Historial pulsa <strong>✔ Aprobar</strong> (eligiendo entre <em>Enviar 1ª tanda AHORA en vivo</em> o <em>Esperar hora programada</em>) o <strong>✎ Editar</strong> para hacer ajustes previos.</div></div>
-                                <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>③ y ④ Consola en Vivo y Pausa:</strong> Monitorea cada mensaje despachado en tiempo real y usa <strong>Pausar Envío de Tanda</strong> si deseas detener la cola sin duplicar envíos.</div></div>
+                                <div class="col-md-6"><div class="p-2.5 px-3 bg-white rounded border-start border-4 border-warning h-100"><strong>③ y ④ Consola en Vivo, Pausa y Anulación:</strong> Monitorea cada mensaje despachado en tiempo real y usa <strong>Pausar</strong> o <strong>Anular</strong> directamente desde la consola o el historial en caliente.</div></div>
+                            </div>
+                        </div>
+
+                        <!-- CAPÍTULO 6 (NUEVO OT 3/5 & OT 5/5): CONTROL EN CALIENTE PAUSAR, REANUDAR Y ANULAR -->
+                        <div class="tab-pane fade" id="manTabHotControl" role="tabpanel">
+                            <div class="alert alert-light border shadow-sm mb-3 small" style="border-left: 4px solid #E85B14 !important;">
+                                <strong><i class="fa-solid fa-bolt text-warning me-1"></i>Control Operativo en Caliente sobre Difusiones Activas (<code>FOR UPDATE</code>):</strong>
+                                Desde el Historial/Monitor de Campañas o desde la Consola de Envío en Vivo puedes frenar, retomar o anular definitivamente cualquier campaña activa con protección instantánea en navegador y en <code>cron_campanas_autopilot.php</code>.
+                            </div>
+                            <div class="row g-3 small">
+                                <div class="col-12 col-md-4">
+                                    <div class="p-3 bg-white rounded-3 border border-start border-4 border-warning h-100 shadow-sm">
+                                        <div class="fw-bold text-dark mb-1"><i class="fa-solid fa-circle-pause text-warning me-1"></i>1. Pausar Difusión Activa (<code>PAUSADA_MANUAL</code>)</div>
+                                        <p class="text-secondary mb-0">Detiene en el acto el envío en curso tanto en la cola interactiva como en el Piloto Automático, <strong>conservando intactos todos los destinatarios <code>PENDIENTE</code></strong> y revirtiendo cualquier envío en vuelo sin <code>wamid</code> con costo <code>$0.0000 USD</code>.</p>
+                                    </div>
+                                </div>
+                                <div class="col-12 col-md-4">
+                                    <div class="p-3 bg-white rounded-3 border border-start border-4 border-success h-100 shadow-sm">
+                                        <div class="fw-bold text-dark mb-1"><i class="fa-solid fa-circle-play text-success me-1"></i>2. Reanudar Difusión Pausada</div>
+                                        <p class="text-secondary mb-0">Disponible sobre campañas en <code>PAUSADA_MANUAL</code>. Retoma exactamente los destinatarios <code>PENDIENTE</code> sin duplicar envíos previos, respetando el <strong>cupo diario restante de la sede</strong> y su cadencia anti-bloqueo.</p>
+                                    </div>
+                                </div>
+                                <div class="col-12 col-md-4">
+                                    <div class="p-3 bg-white rounded-3 border border-start border-4 border-danger h-100 shadow-sm">
+                                        <div class="fw-bold text-dark mb-1"><i class="fa-solid fa-ban text-danger me-1"></i>3. Anular Difusión Activa (<code>ANULADA</code>)</div>
+                                        <p class="text-secondary mb-0">Solicita confirmación con <strong>motivo obligatorio</strong>, pasa los destinatarios <code>PENDIENTE</code>/<code>PROCESANDO</code> (sin <code>wamid</code>) a <code>CANCELADO</code> con <strong><code>costo_usd = $0.0000 USD</code></strong>, recalcula métricas reales y <strong>libera al instante la cuota diaria</strong> de la sede.</p>
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
@@ -672,6 +706,13 @@
                             <?php endif; ?>
                         </div>
                     </div>
+                </div>
+                <div class="modal-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="d-inline-flex align-items-center gap-2 small text-muted fw-semibold">
+                        <img src="../../docs/identidad_visual/logos/isologo_ni.png" alt="Generado por Starfi" style="height: 22px; width: auto;">
+                        <span>Generado por Starfi · Documentación 100% Local (0 CDNs)</span>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm px-3" data-bs-dismiss="modal">Cerrar Guía</button>
                 </div>
             </div>
         </div>

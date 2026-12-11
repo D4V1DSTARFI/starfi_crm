@@ -3018,6 +3018,123 @@ if ($con) {
                 abs(floatval($detMasterOt4B['summary']['costo_meta'] ?? 0) - 20.00) < 0.01 &&
                 abs(floatval($detMasterOt4B['summary']['margen_ganancia'] ?? 0) - 4.00) < 0.01
             );
+
+            // =====================================================================
+            // BLOQUE OT DESGLOSADA 5/5: Botones y Guías / Instructivos Contextuales 100% Offline LAN
+            // en Facturas WABA, Campañas de Difusión y Pipeline Kanban + Logos Non-Interlaced isologo_ni.png
+            // =====================================================================
+            echo "\n[OT 5/5] Verificando botones y Guías/Instructivos HTML/PDF 100% Offline LAN (waba_ordenes, campanas, pipeline) e isologo_ni.png Non-Interlaced...\n";
+
+            require_once $root . '/core/services/CrmInstructivosService.php';
+            $instSvcSrc      = (string)file_get_contents($root . '/core/services/CrmInstructivosService.php');
+            $verDocSrcOt5    = (string)file_get_contents($root . '/ver_documento.php');
+            $wabaViewOt5     = (string)file_get_contents($root . '/modules/waba_ordenes/waba_ordenes.php');
+            $wabaModOt5      = (string)file_get_contents($root . '/modules/waba_ordenes/modals_waba_ordenes.php');
+            $campViewOt5     = (string)file_get_contents($root . '/modules/campanas/campanas.php');
+            $campModOt5      = (string)file_get_contents($root . '/modules/campanas/modals_campanas.php');
+            $pipeViewOt5     = (string)file_get_contents($root . '/modules/pipeline/pipeline.php');
+            $pipeModOt5      = (string)file_get_contents($root . '/modules/pipeline/modals_pipeline.php');
+            $authSrcOt5      = (string)file_get_contents($root . '/core/auth.php');
+
+            // [OT5-01] Subtarea 1: Botón y Guía actualizada de Pago y Gestión de Facturas en waba_ordenes.php (0 costo_meta/margen en edición Sede)
+            $specWabaSede   = CrmInstructivosService::getGuideSpec('waba_ordenes', 'sede');
+            $specWabaMaster = CrmInstructivosService::getGuideSpec('waba_ordenes', 'master');
+            $pdfWabaSedeAbs = CrmInstructivosService::ensureStaticPdfFile('waba_ordenes', 'sede');
+            $pdfWabaMastAbs = CrmInstructivosService::ensureStaticPdfFile('waba_ordenes', 'master');
+            $binWabaSede    = $pdfWabaSedeAbs && is_file($pdfWabaSedeAbs) ? (string)file_get_contents($pdfWabaSedeAbs) : '';
+            $htmlWabaSede   = is_array($specWabaSede)
+                ? CrmInstructivosService::renderOfflineHtmlGuide($specWabaSede, 'ver_documento.php?tipo=instructivo_waba_ordenes', 'ver_documento.php?tipo=instructivo_waba_ordenes&download=1')
+                : '';
+
+            qa_check("[OT5-01] waba_ordenes.php integra botón 'Guía / Instructivo' (#btnAbrirInstructivoWaba -> #modalInstructivoWabaOrdenes) con guía HTML/PDF de Pago y Gestión de Facturas (VES-First BCV, Multi-Factura, Subsanación y 0 costo_meta/margen en Sede)",
+                strpos($wabaViewOt5, 'id="btnAbrirInstructivoWaba"') !== false &&
+                strpos($wabaModOt5, 'id="modalInstructivoWabaOrdenes"') !== false &&
+                strpos($verDocSrcOt5, "'instructivo_waba_ordenes'") !== false &&
+                strpos($verDocSrcOt5, 'DENEGAR_ACCESO_INSTRUCTIVO_MASTER') !== false &&
+                is_array($specWabaSede) && is_array($specWabaMaster) &&
+                $pdfWabaSedeAbs !== null && is_file($pdfWabaSedeAbs) &&
+                $pdfWabaMastAbs !== null && is_file($pdfWabaMastAbs) &&
+                substr($binWabaSede, 0, 5) === '%PDF-' &&
+                strpos($htmlWabaSede, 'VES-First') !== false &&
+                strpos($htmlWabaSede, 'Subsanar Comprobante Ahora') !== false &&
+                !preg_match('/(costo_meta|margen_ganancia)/i', (string)json_encode($specWabaSede, JSON_UNESCAPED_UNICODE)) &&
+                !preg_match('/(costo_meta|margen_ganancia)/i', $htmlWabaSede)
+            );
+
+            // [OT5-02] Subtarea 2: Botón y Guía en Campañas de Difusión (campanas.php) incluyendo Pausar, Reanudar y Anular difusiones activas
+            $specCampSede   = CrmInstructivosService::getGuideSpec('campanas', 'sede');
+            $specCampMaster = CrmInstructivosService::getGuideSpec('campanas', 'master');
+            $pdfCampSedeAbs = CrmInstructivosService::ensureStaticPdfFile('campanas', 'sede');
+            $pdfCampMastAbs = CrmInstructivosService::ensureStaticPdfFile('campanas', 'master');
+            $binCampSede    = $pdfCampSedeAbs && is_file($pdfCampSedeAbs) ? (string)file_get_contents($pdfCampSedeAbs) : '';
+            $htmlCampSede   = is_array($specCampSede)
+                ? CrmInstructivosService::renderOfflineHtmlGuide($specCampSede, 'ver_documento.php?tipo=instructivo_campanas', 'ver_documento.php?tipo=instructivo_campanas&download=1')
+                : '';
+
+            qa_check("[OT5-02] campanas.php integra botón 'Guía / Instructivo' (#btnAbrirInstructivoCampanas -> #modalManualCampanasRol) documentando Pausar (PAUSADA_MANUAL), Reanudar y Anular (ANULADA / CANCELADO $0.0000 USD) en HTML y PDF",
+                strpos($campViewOt5, 'id="btnAbrirInstructivoCampanas"') !== false &&
+                strpos($campModOt5, 'id="manTabHotControl"') !== false &&
+                strpos($campModOt5, 'PAUSADA_MANUAL') !== false &&
+                strpos($campModOt5, 'ANULADA') !== false &&
+                strpos($campModOt5, 'instructivo_campanas') !== false &&
+                $pdfCampSedeAbs !== null && is_file($pdfCampSedeAbs) &&
+                $pdfCampMastAbs !== null && is_file($pdfCampMastAbs) &&
+                substr($binCampSede, 0, 5) === '%PDF-' &&
+                strpos($htmlCampSede, 'PAUSADA_MANUAL') !== false &&
+                strpos($htmlCampSede, 'REANUDAR') !== false &&
+                strpos($htmlCampSede, 'ANULAR') !== false &&
+                strpos($htmlCampSede, '0.0000') !== false
+            );
+
+            // [OT5-03] Subtarea 3: Botón y Guía en Embudo de Ventas (pipeline.php) con Pipeline Kanban y Cotizador PDF
+            $specPipeSede   = CrmInstructivosService::getGuideSpec('pipeline', 'sede');
+            $pdfPipeAbs     = CrmInstructivosService::ensureStaticPdfFile('pipeline', 'sede');
+            $binPipe        = $pdfPipeAbs && is_file($pdfPipeAbs) ? (string)file_get_contents($pdfPipeAbs) : '';
+            $htmlPipe       = is_array($specPipeSede)
+                ? CrmInstructivosService::renderOfflineHtmlGuide($specPipeSede, 'ver_documento.php?tipo=instructivo_pipeline', 'ver_documento.php?tipo=instructivo_pipeline&download=1')
+                : '';
+
+            qa_check("[OT5-03] pipeline.php integra botón 'Guía / Instructivo' (#btnAbrirInstructivoPipeline -> #modalInstructivoPipeline) con guía operativa del Tablero Kanban USD y Cotizador Rápido PDF + cache-busting @filemtime()",
+                strpos($pipeViewOt5, 'id="btnAbrirInstructivoPipeline"') !== false &&
+                strpos($pipeViewOt5, "@filemtime(__DIR__ . '/funciones_pipeline.js')") !== false &&
+                strpos($pipeModOt5, 'id="modalInstructivoPipeline"') !== false &&
+                strpos($verDocSrcOt5, "'instructivo_pipeline'") !== false &&
+                $pdfPipeAbs !== null && is_file($pdfPipeAbs) &&
+                substr($binPipe, 0, 5) === '%PDF-' &&
+                strpos($htmlPipe, 'Kanban') !== false &&
+                strpos($htmlPipe, 'Cotizador Rápido PDF') !== false
+            );
+
+            // [OT5-04] Subtarea 4: Carga 100% local (0 CDNs externos, logos Non-Interlaced isologo_ni.png Interlace=0 y compatibilidad móvil/escritorio)
+            $isologoNiBytes  = (string)@file_get_contents($root . '/docs/identidad_visual/logos/isologo_ni.png');
+            $logoPdfBytes    = (string)@file_get_contents($root . '/docs/identidad_visual/logos/logo_starfi_pdf.png');
+            $niInterlaceBit  = (strlen($isologoNiBytes) > 28) ? ord($isologoNiBytes[28]) : -1;
+            $pdfLogoInterBit = (strlen($logoPdfBytes) > 28) ? ord($logoPdfBytes[28]) : -1;
+
+            $combinedGuidesHtml = $htmlWabaSede . "\n" . $htmlCampSede . "\n" . $htmlPipe . "\n" . $instSvcSrc;
+            $hasExternalUrlInGuides = (bool)preg_match('/https?:\/\//i', $combinedGuidesHtml);
+
+            // Verificar que las 3 cápsulas modificadas conservan estrictamente 4 archivos (.php/.js)
+            $capWabaCnt = count(glob($root . '/modules/waba_ordenes/*.{php,js}', GLOB_BRACE) ?: []);
+            $capCampCnt = count(glob($root . '/modules/campanas/*.{php,js}', GLOB_BRACE) ?: []);
+            $capPipeCnt = count(glob($root . '/modules/pipeline/*.{php,js}', GLOB_BRACE) ?: []);
+
+            qa_check("[OT5-04] Guías 100% Offline LAN (0 CDNs/http externos), logos PNG Non-Interlaced certificados (isologo_ni.png Interlace=0 en UI/HTML/PDF), diseño responsivo móvil/escritorio y cápsulas MVC de 4 archivos",
+                $hasExternalUrlInGuides === false &&
+                $niInterlaceBit === 0 &&
+                $pdfLogoInterBit === 0 &&
+                strpos($authSrcOt5, 'isologo_ni.png') !== false &&
+                strpos($authSrcOt5, 'isologo.png') === false &&
+                strpos($wabaModOt5, 'isologo_ni.png') !== false &&
+                strpos($campModOt5, 'isologo_ni.png') !== false &&
+                strpos($pipeModOt5, 'isologo_ni.png') !== false &&
+                strpos($htmlWabaSede, 'docs/identidad_visual/logos/isologo_ni.png') !== false &&
+                strpos($htmlWabaSede, '@media (max-width: 767.98px)') !== false &&
+                strpos($htmlWabaSede, '@media print') !== false &&
+                $capWabaCnt === 4 &&
+                $capCampCnt === 4 &&
+                $capPipeCnt === 4
+            );
         } finally {
             if (is_file($tmpFakeMimeFile)) {
                 @unlink($tmpFakeMimeFile);

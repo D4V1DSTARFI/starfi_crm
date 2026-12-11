@@ -285,6 +285,9 @@ $nombre_sede_cliente = (!empty($sedes[0]['nombre_sede'])) ? (string)$sedes[0]['n
                                 <i class="fas fa-scale-balanced text-success"></i>
                                 <span>BCV: <strong id="lblTasaBcvValor">Cargando...</strong></span>
                             </span>
+                            <button type="button" class="btn btn-outline-dark bg-white fw-semibold shadow-sm" id="btnAbrirInstructivoWaba" data-bs-toggle="modal" data-bs-target="#modalInstructivoWabaOrdenes" title="Consultar o descargar Guía Paso a Paso de Pago y Gestión de Facturas (100% Offline LAN)">
+                                <i class="fas fa-book-open text-warning me-1"></i> Guía / Instructivo
+                            </button>
                             <button type="button" class="btn btn-success fw-semibold shadow-sm" id="btnAbrirPagoConsolidadoHeader">
                                 <i class="fas <?= $es_master ? 'fa-layer-group' : 'fa-hand-holding-dollar' ?> me-1"></i>
                                 <?= $es_master ? 'Pago Consolidado / Multi-Factura' : 'Reportar Pago / Multi-Factura' ?>

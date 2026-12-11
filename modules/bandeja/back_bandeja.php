@@ -2835,8 +2835,8 @@ switch ($action) {
             ];
         } elseif ($header_fmt === 'IMAGE' && !empty($meta_token) && $meta_token !== 'temp_token' && !empty($phone_number_id)) {
             $logo_candidates = [
-                realpath(__DIR__ . '/../../docs/identidad_visual/logos/logo_starfi.png'),
-                realpath(__DIR__ . '/../../docs/identidad_visual/logos/isologo.png')
+                realpath(__DIR__ . '/../../docs/identidad_visual/logos/logo_starfi_pdf.png'),
+                realpath(__DIR__ . '/../../docs/identidad_visual/logos/isologo_ni.png')
             ];
             $img_path = null;
             foreach ($logo_candidates as $cand) {

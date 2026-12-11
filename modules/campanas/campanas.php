@@ -13,7 +13,8 @@ $rol_agente = strtoupper(trim($agente['rol'] ?? 'AGENTE'));
 $id_sede_agente = intval($agente['id_sede'] ?? 0);
 $es_global = ($id_agente === 1 || $rol_agente === 'MASTER' || $rol_agente === 'MASTER CI' || ($rol_agente === 'ADMIN' && $id_sede_agente === 0));
 $es_master_manual = ($id_agente === 1 || $rol_agente === 'MASTER');
-$puede_ver_manual_campanas = ($es_master_manual || $rol_agente === 'ADMINISTRADOR' || $rol_agente === 'ADMIN');
+$es_rol_manual_pdf_ilustrado = ($es_master_manual || $rol_agente === 'ADMINISTRADOR' || $rol_agente === 'ADMIN');
+$puede_ver_manual_campanas = true;
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -23,8 +24,8 @@ $puede_ver_manual_campanas = ($es_master_manual || $rol_agente === 'ADMINISTRADO
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Campañas de Difusión | STARFI CRM</title>
     <link rel="icon" href="../../docs/identidad_visual/logos/isologo.ico" type="image/x-icon">
-    <link href="../../assets/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="../../assets/vendor/fontawesome/css/all.min.css">
+    <link href="../../assets/css/bootstrap.min.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/bootstrap.min.css') ?: 1 ?>" rel="stylesheet">
+    <link rel="stylesheet" href="../../assets/vendor/fontawesome/css/all.min.css?v=<?= @filemtime(__DIR__ . '/../../assets/vendor/fontawesome/css/all.min.css') ?: 1 ?>">
     <link href="../../assets/css/starfi_theme.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/starfi_theme.css') ?: 1 ?>" rel="stylesheet">
     <style>
         .main-content {
@@ -508,11 +509,11 @@ $puede_ver_manual_campanas = ($es_master_manual || $rol_agente === 'ADMINISTRADO
                                     <i class="fa-regular fa-clock text-warning me-1"></i><span id="lblRelojServidor"><?= date('h:i A') ?></span>
                                 </span>
                                 <?php if ($puede_ver_manual_campanas): ?>
-                                <button type="button" class="btn btn-sm fw-bold px-2.5 py-0.5 d-inline-flex align-items-center gap-1"
+                                <button type="button" id="btnAbrirInstructivoCampanas" class="btn btn-sm fw-bold px-2.5 py-0.5 d-inline-flex align-items-center gap-1"
                                     style="background: rgba(232, 91, 20, 0.22); border: 1px solid #E85B14; color: #FDBA74; font-size: 0.73rem; border-radius: 999px;"
                                     data-bs-toggle="modal" data-bs-target="#modalManualCampanasRol"
-                                    title="Abrir Manual Paso a Paso personalizado para tu rol (<?= htmlspecialchars($es_master_manual ? 'MASTER' : 'ADMINISTRADOR', ENT_QUOTES, 'UTF-8') ?>)">
-                                    <i class="fa-solid fa-book-open"></i> Manual <?= $es_master_manual ? 'Master' : 'Administrador' ?>
+                                    title="Abrir Guía / Instructivo Paso a Paso de Campañas y Control en Caliente (Pausar, Reanudar y Anular)">
+                                    <i class="fa-solid fa-book-open"></i> Guía / Instructivo (<?= $es_master_manual ? 'Master' : 'Sede' ?>)
                                 </button>
                                 <?php endif; ?>
                             </div>

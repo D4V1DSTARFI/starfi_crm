@@ -139,3 +139,78 @@
             </div>
         </div>
     </div>
+
+<?php
+require_once __DIR__ . '/../../core/services/CrmInstructivosService.php';
+$specGuidePipeline = CrmInstructivosService::getGuideSpec('pipeline', !empty($is_master) ? 'master' : 'sede');
+?>
+    <!-- ================================================================================= -->
+    <!-- MODAL GUÍA / INSTRUCTIVO DE USO: PIPELINE KANBAN USD Y COTIZADOR PDF (OT 5/5)     -->
+    <!-- ================================================================================= -->
+    <div class="modal fade" id="modalInstructivoPipeline" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-0 shadow-lg" style="border-radius: 16px;">
+                <div class="modal-header text-white py-3 px-3 px-md-4 d-flex flex-wrap align-items-center justify-content-between"
+                    style="gap: 10px; background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%); border-bottom: 3px solid #E85B14; border-radius: 16px 16px 0 0;">
+                    <div class="d-flex align-items-center gap-3" style="min-width: 0; flex: 1 1 280px;">
+                        <img src="../../docs/identidad_visual/logos/isologo_ni.png" alt="STARFI" style="height: 36px; width: auto;" class="flex-shrink-0">
+                        <div style="min-width: 0;">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <h5 class="modal-title fw-bold mb-0" style="font-size: 1.05rem;">
+                                    <?= htmlspecialchars((string)($specGuidePipeline['title'] ?? 'Guía del Embudo de Ventas y Cotizador PDF'), ENT_QUOTES, 'UTF-8') ?>
+                                </h5>
+                                <span class="badge" style="background-color: #E85B14; font-size: 0.68rem;">
+                                    <?= htmlspecialchars((string)($specGuidePipeline['edition_lbl'] ?? 'ASESOR / SEDE'), ENT_QUOTES, 'UTF-8') ?>
+                                </span>
+                            </div>
+                            <small class="text-white-50 d-block">Guía operativa 100% Offline LAN para gestionar oportunidades Kanban USD, Cotizador Rápido PDF y seguimiento comercial.</small>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
+                        <a href="../../ver_documento.php?tipo=instructivo_pipeline&amp;format=html" target="_blank" rel="noopener" class="btn btn-outline-light btn-sm fw-semibold">
+                            <i class="fa-solid fa-print me-1"></i>Guía Imprimible HTML
+                        </a>
+                        <a href="../../ver_documento.php?tipo=instructivo_pipeline" target="_blank" rel="noopener" class="btn btn-outline-info btn-sm fw-semibold">
+                            <i class="fa-solid fa-up-right-from-square me-1"></i>Abrir PDF
+                        </a>
+                        <a href="../../ver_documento.php?tipo=instructivo_pipeline&amp;download=1" class="btn btn-sm fw-bold text-white" style="background-color: #E85B14;">
+                            <i class="fa-solid fa-download me-1"></i>Descargar Guía PDF
+                        </a>
+                        <button type="button" class="btn-close btn-close-white ms-1" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                    </div>
+                </div>
+                <div class="modal-body p-3 p-md-4" style="background-color: #F8FAFC;">
+                    <div class="alert alert-light border shadow-sm mb-3 small" style="border-left: 4px solid #E85B14 !important;">
+                        <i class="fa-solid fa-circle-info text-warning me-1"></i>
+                        <?= htmlspecialchars((string)($specGuidePipeline['summary'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
+                    </div>
+                    <div class="row g-3">
+                        <?php foreach (($specGuidePipeline['sections'] ?? []) as $secP): ?>
+                        <div class="col-12 col-lg-6">
+                            <div class="card h-100 border shadow-sm" style="border-radius: 12px; overflow: hidden;">
+                                <div class="px-3 py-2 fw-bold" style="background: #0F172A; color: #FDBA74; font-size: 0.74rem; letter-spacing: 0.03em;">
+                                    <?= htmlspecialchars((string)($secP['badge'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
+                                </div>
+                                <div class="card-body p-3 bg-white">
+                                    <h6 class="fw-bold text-dark mb-2"><?= htmlspecialchars((string)($secP['title'] ?? ''), ENT_QUOTES, 'UTF-8') ?></h6>
+                                    <ol class="small text-secondary ps-3 mb-0" style="line-height: 1.58;">
+                                        <?php foreach (($secP['bullets'] ?? []) as $bulP): ?>
+                                        <li class="mb-1"><?= htmlspecialchars((string)$bulP, ENT_QUOTES, 'UTF-8') ?></li>
+                                        <?php endforeach; ?>
+                                    </ol>
+                                </div>
+                            </div>
+                        </div>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+                <div class="modal-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="d-inline-flex align-items-center gap-2 small text-muted fw-semibold">
+                        <img src="../../docs/identidad_visual/logos/isologo_ni.png" alt="Generado por Starfi" style="height: 22px; width: auto;">
+                        <span>Generado por Starfi · Documentación 100% Local (0 CDNs)</span>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm px-3" data-bs-dismiss="modal">Cerrar Guía</button>
+                </div>
+            </div>
+        </div>
+    </div>

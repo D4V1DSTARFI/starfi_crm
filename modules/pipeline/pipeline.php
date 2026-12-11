@@ -46,8 +46,8 @@ if ($con) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Embudo de Ventas (Kanban USD) | STARFI CRM</title>
     <link rel="icon" href="../../docs/identidad_visual/logos/isologo.ico" type="image/x-icon">
-    <link href="../../assets/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="../../assets/vendor/fontawesome/css/all.min.css">
+    <link href="../../assets/css/bootstrap.min.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/bootstrap.min.css') ?: 1 ?>" rel="stylesheet">
+    <link rel="stylesheet" href="../../assets/vendor/fontawesome/css/all.min.css?v=<?= @filemtime(__DIR__ . '/../../assets/vendor/fontawesome/css/all.min.css') ?: 1 ?>">
     <link href="../../assets/css/starfi_theme.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/starfi_theme.css') ?: 1 ?>" rel="stylesheet">
     <style>
         body {
@@ -400,6 +400,13 @@ if ($con) {
                 </div>
 
                 <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <button type="button" id="btnAbrirInstructivoPipeline"
+                        class="btn btn-sm btn-outline-light rounded-pill px-3 fw-semibold"
+                        style="font-size:0.78rem; border-color: #FDBA74; color: #FDBA74;"
+                        data-bs-toggle="modal" data-bs-target="#modalInstructivoPipeline"
+                        title="Consultar o descargar Guía Operativa del Pipeline Kanban y Cotizador PDF (100% Offline LAN)">
+                        <i class="fa-solid fa-book-open me-1"></i> Guía / Instructivo
+                    </button>
                     <a href="../bandeja/bandeja.php" class="btn btn-sm btn-outline-light rounded-pill px-3 fw-semibold"
                         style="font-size:0.78rem;">
                         <i class="fa-brands fa-whatsapp me-1 text-success"></i> Ir a Bandeja
@@ -571,14 +578,14 @@ if ($con) {
     require __DIR__ . '/modals_pipeline.php';
     ?>
 
-    <script src="../../assets/js/bootstrap.bundle.min.js"></script>
-    <script src="../../assets/js/jquery-3.7.1.min.js"></script>
-    <script src="../../assets/js/sweetalert2.all.min.js"></script>
+    <script src="../../assets/js/bootstrap.bundle.min.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/bootstrap.bundle.min.js') ?: 1 ?>"></script>
+    <script src="../../assets/js/jquery-3.7.1.min.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/jquery-3.7.1.min.js') ?: 1 ?>"></script>
+    <script src="../../assets/js/sweetalert2.all.min.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/sweetalert2.all.min.js') ?: 1 ?>"></script>
     <script>
         window.pipelineIsOperador = <?= $is_operador ? 'true' : 'false' ?>;
         window.pipelineDefaultSede = <?= intval($id_sede_agente) ?>;
     </script>
-    <script src="funciones_pipeline.js?v=<?= time() ?>"></script>
+    <script src="funciones_pipeline.js?v=<?= @filemtime(__DIR__ . '/funciones_pipeline.js') ?: 1 ?>"></script>
 </body>
 
 </html>
