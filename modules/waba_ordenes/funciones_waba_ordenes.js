@@ -64,8 +64,247 @@ $(document).ready(function () {
     }
 
     cargarTasaBcv(function () {
+        if (!isMaster) {
+            cargarEstadoCuentaCliente();
+        }
         cargarOrdenes(1);
         cargarPagosGenerados(1);
+    });
+
+    // =========================================================================
+    // PORTAL EJECUTIVO CLIENTE/SEDE: "MIS FACTURAS Y ESTADO DE CUENTA" (OT 4/5)
+    // =========================================================================
+    function renderSemaforoLineaCliente(lineaObj) {
+        const l = lineaObj || {};
+        const color = String(l.semaforo || 'VERDE').toUpperCase();
+        const $card = $('#kpiCliSemaforoCard');
+        const $tit = $('#kpiCliSemaforoTitulo');
+        const $num = $('#kpiCliSemaforoLineaNum');
+        const $desc = $('#kpiCliSemaforoDesc');
+
+        $('#lampWabaRojo, #lampWabaAmarillo, #lampWabaVerde').removeClass('is-active');
+
+        if (color === 'ROJO') {
+            $('#lampWabaRojo').addClass('is-active');
+            $card.css('border-left', '4px solid #dc2626');
+            $tit.removeClass('text-success text-warning').addClass('text-danger').text(String(l.etiqueta || 'SUSPENDIDA POR MORA'));
+        } else if (color === 'AMARILLO') {
+            $('#lampWabaAmarillo').addClass('is-active');
+            $card.css('border-left', '4px solid #d97706');
+            $tit.removeClass('text-success text-danger').css('color', '#b45309').text(String(l.etiqueta || 'ATENCIÓN REQUERIDA'));
+        } else {
+            $('#lampWabaVerde').addClass('is-active');
+            $card.css('border-left', '4px solid #16a34a');
+            $tit.removeClass('text-danger text-warning').css('color', '').addClass('text-success').text(String(l.etiqueta || 'LÍNEA OPERATIVA · AL DÍA'));
+        }
+
+        const tel = String(l.numero_principal || '').trim();
+        const actCnt = parseInt(l.lineas_activas_count, 10) || 0;
+        const totCnt = parseInt(l.lineas_total_count, 10) || 0;
+        if (tel !== '') {
+            $num.html('<i class="fab fa-whatsapp text-success me-1"></i>Línea: <strong>' + escapeHtmlWaba(tel) + '</strong> <small class="text-muted">(' + escapeHtmlWaba(actCnt) + '/' + escapeHtmlWaba(totCnt) + ' activa)</small>');
+        } else if (totCnt > 0) {
+            $num.html('<i class="fab fa-whatsapp text-secondary me-1"></i>' + escapeHtmlWaba(actCnt) + ' de ' + escapeHtmlWaba(totCnt) + ' línea(s) activa(s)');
+        } else {
+            $num.html('<i class="fab fa-whatsapp text-muted me-1"></i>Sin línea oficial vinculada');
+        }
+        $desc.text(String(l.descripcion || ''));
+    }
+
+    function renderBannerObservacionesTesoreria(obsList) {
+        const $banner = $('#bannerObservacionesTesoreria');
+        if (!Array.isArray(obsList) || obsList.length === 0) {
+            $banner.addClass('d-none').empty();
+            return;
+        }
+
+        let rowsHtml = '';
+        obsList.forEach(function (po) {
+            const pid = parseInt(po.id, 10) || 0;
+            if (pid > 0) {
+                currentPagosMap[pid] = po;
+            }
+            const cod = po.codigo_pago || ('PAG-' + pid);
+            const intento = parseInt(po.intento_nro, 10) || 1;
+            const usd = (parseFloat(po.monto_total_usd) || 0).toFixed(2);
+            const ves = formatVesWaba(po.monto_equivalente_ves || 0);
+            const motivo = po.motivo_observacion || 'Verifique los datos y soporte adjunto del pago.';
+
+            let ordsTxt = '';
+            if (Array.isArray(po.ordenes_items) && po.ordenes_items.length > 0) {
+                ordsTxt = po.ordenes_items.map(function (it) {
+                    return escapeHtmlWaba(it.codigo_orden || ('#' + it.id_orden));
+                }).join(', ');
+            }
+
+            rowsHtml +=
+                '<div class="bg-white border border-warning rounded-3 p-2.5 px-3 mt-2 d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+                    '<div style="min-width: 0; flex: 1 1 260px;">' +
+                        '<div class="small fw-bold text-dark">' +
+                            '<span class="badge bg-danger me-1">OBSERVADO POR TESORERÍA</span> ' +
+                            '<code>' + escapeHtmlWaba(cod) + '</code> · Intento #' + escapeHtmlWaba(intento) +
+                            ' · <span class="text-primary">$' + escapeHtmlWaba(usd) + ' USD</span> <small class="text-muted">(Bs. ' + escapeHtmlWaba(ves) + ')</small>' +
+                            (ordsTxt ? ' · <small class="text-secondary">Facturas: ' + ordsTxt + '</small>' : '') +
+                        '</div>' +
+                        '<div class="small text-danger mt-1">' +
+                            '<i class="fas fa-comment-exclamation me-1"></i><strong>Motivo de Tesorería:</strong> ' + escapeHtmlWaba(motivo) +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="d-flex flex-wrap gap-2">' +
+                        '<button type="button" class="btn btn-sm btn-warning text-dark fw-bold btn-subsanar-pago-tx" data-id-pago="' + escapeHtmlWaba(pid) + '">' +
+                            '<i class="fas fa-rotate me-1"></i> Subsanar Comprobante Ahora' +
+                        '</button>' +
+                        '<button type="button" class="btn btn-sm btn-outline-dark btn-auditar-pago-tx" data-id-pago="' + escapeHtmlWaba(pid) + '">' +
+                            '<i class="fas fa-eye me-1"></i> Ver Expediente' +
+                        '</button>' +
+                    '</div>' +
+                '</div>';
+        });
+
+        $banner.html(
+            '<div class="d-flex flex-wrap align-items-center justify-content-between gap-2">' +
+                '<div class="fw-bold text-danger">' +
+                    '<i class="fas fa-triangle-exclamation me-2"></i>Atención Requerida: Tesorería registró observaciones en ' + escapeHtmlWaba(obsList.length) + ' reporte(s) de pago' +
+                '</div>' +
+                '<small class="text-dark fw-semibold">Su historial previo se conserva intacto; envíe la subsanación en 1 clic:</small>' +
+            '</div>' +
+            rowsHtml
+        ).removeClass('d-none');
+    }
+
+    function cargarEstadoCuentaCliente(onDone) {
+        if (isMaster) {
+            if (typeof onDone === 'function') onDone();
+            return;
+        }
+        $.ajax({
+            url: 'back_waba_ordenes.php',
+            type: 'POST',
+            dataType: 'json',
+            data: { action: 'get_account_statement' },
+            success: function (res) {
+                if (!res || res.status !== 'success') return;
+
+                if (res.bcv && parseFloat(res.bcv.tasa_bcv) > 0) {
+                    currentBcvRate = parseFloat(res.bcv.tasa_bcv);
+                    currentBcvInfo = res.bcv;
+                    $('#lblTasaBcvValor').text('Bs. ' + formatVesWaba(currentBcvRate) + ' / USD');
+                    $('#lblConsTasaBcv').text('Bs. ' + currentBcvRate.toFixed(4).replace('.', ','));
+                }
+
+                const k = res.kpis_estado_cuenta || {};
+                const sp = k.saldo_pendiente || {};
+                const vc = k.vencimiento || {};
+                const cc = k.consumo_en_curso || {};
+                const el = k.estado_linea || {};
+
+                // KPI 1: Saldo Total Por Pagar
+                const saldoUsd = parseFloat(sp.saldo_total_usd) || 0;
+                const saldoVes = parseFloat(sp.saldo_total_ves) || 0;
+                const pendCnt = parseInt(sp.facturas_pendientes_count, 10) || 0;
+                const revUsd = parseFloat(sp.en_revision_usd) || 0;
+                $('#kpiCliSaldoTotalUsd').text('$' + saldoUsd.toFixed(2) + ' USD');
+                $('#kpiCliSaldoTotalVes').text('Equiv. BCV: Bs. ' + formatVesWaba(saldoVes));
+                $('#kpiCliSaldoSub').text(
+                    pendCnt + ' factura(s) por reportar' +
+                    (revUsd > 0 ? (' · En revisión: $' + revUsd.toFixed(2)) : ' · Pagado: $' + (parseFloat(sp.total_pagado_verificado_usd) || 0).toFixed(2))
+                );
+
+                if (pendCnt > 0) {
+                    $('#badgeFacturasPendientesTab').text(String(pendCnt)).removeClass('d-none');
+                } else {
+                    $('#badgeFacturasPendientesTab').addClass('d-none');
+                }
+
+                // KPI 2: Facturas Vencidas / Próximo Vencimiento
+                const vencCnt = parseInt(vc.vencidas_count, 10) || 0;
+                const vencUsd = parseFloat(vc.monto_vencido_usd) || 0;
+                const vencVes = parseFloat(vc.monto_vencido_ves) || 0;
+                const prox = vc.proximo_vencimiento || null;
+
+                if (vencCnt > 0) {
+                    $('#kpiCliVencidasCard').css('border-left', '4px solid #dc2626');
+                    $('#kpiCliVencidasIcon').css({ background: 'rgba(220, 38, 38, 0.12)', color: '#dc2626' }).html('<i class="fas fa-calendar-xmark"></i>');
+                    $('#kpiCliVencidasValor').removeClass('text-success text-dark').addClass('text-danger').text(vencCnt + (vencCnt === 1 ? ' Factura Vencida' : ' Facturas Vencidas'));
+                    $('#kpiCliVencidasMonto').removeClass('text-secondary').addClass('text-danger').text('Mora: $' + vencUsd.toFixed(2) + ' (Bs. ' + formatVesWaba(vencVes) + ')');
+                    $('#kpiCliProximoVencSub').text(
+                        prox
+                            ? ('Próx. factura: ' + prox.fecha_vencimiento + ' (' + prox.codigo_orden + ')')
+                            : ('Vencida desde: ' + (vc.vencida_mas_antigua_fecha || '-'))
+                    );
+                } else if (prox) {
+                    const diasR = parseInt(prox.dias_restantes, 10) || 0;
+                    const esPronto = diasR <= 2;
+                    $('#kpiCliVencidasCard').css('border-left', esPronto ? '4px solid #d97706' : '4px solid #2563eb');
+                    $('#kpiCliVencidasIcon').css({
+                        background: esPronto ? 'rgba(217, 119, 6, 0.12)' : 'rgba(37, 99, 235, 0.1)',
+                        color: esPronto ? '#d97706' : '#2563eb'
+                    }).html('<i class="fas fa-calendar-day"></i>');
+                    $('#kpiCliVencidasValor').removeClass('text-danger text-success').addClass('text-dark').text(String(prox.fecha_vencimiento));
+                    $('#kpiCliVencidasMonto').removeClass('text-danger').addClass('text-secondary').text(
+                        prox.codigo_orden + ' · $' + (parseFloat(prox.saldo_usd) || 0).toFixed(2) + ' USD'
+                    );
+                    $('#kpiCliProximoVencSub').text(
+                        diasR === 0 ? 'Vence hoy · Reporte su pago a tiempo' : ('0 vencidas · Vence en ' + diasR + (diasR === 1 ? ' día' : ' días'))
+                    );
+                } else {
+                    $('#kpiCliVencidasCard').css('border-left', '4px solid #16a34a');
+                    $('#kpiCliVencidasIcon').css({ background: 'rgba(22, 163, 74, 0.12)', color: '#16a34a' }).html('<i class="fas fa-calendar-check"></i>');
+                    $('#kpiCliVencidasValor').removeClass('text-danger text-dark').addClass('text-success').text('0 Vencidas');
+                    $('#kpiCliVencidasMonto').removeClass('text-danger').addClass('text-secondary').text('Cuenta 100% Solvente');
+                    $('#kpiCliProximoVencSub').text('Sin facturas pendientes por vencer');
+                }
+
+                // KPI 3: Consumo Acumulado en Curso
+                const proyUsd = parseFloat(cc.monto_proyectado_usd) || 0;
+                const proyVes = parseFloat(cc.monto_proyectado_ves) || 0;
+                const msjFact = parseInt(cc.mensajes_facturables, 10) || 0;
+                const msjTot = parseInt(cc.mensajes_totales, 10) || 0;
+                const limUsd = parseFloat(cc.limite_facturacion_usd) || 0;
+                const pctUmb = parseFloat(cc.porcentaje_umbral) || 0;
+
+                $('#kpiCliConsumoUsd').text('$' + proyUsd.toFixed(2) + ' USD');
+                $('#kpiCliConsumoVes').text('Proyección BCV: Bs. ' + formatVesWaba(proyVes));
+                $('#kpiCliConsumoSub').text(
+                    msjFact + ' msjs facturables (' + msjTot + ' totales) · ' +
+                    (cc.proximo_corte_fecha ? ('Próx. corte: ' + cc.proximo_corte_fecha) : (cc.proximo_corte_etiqueta || 'Ciclo activo'))
+                );
+                if (limUsd > 0) {
+                    $('#kpiCliUmbralPct').text(pctUmb.toFixed(1) + '% de $' + limUsd.toFixed(2));
+                    $('#kpiCliUmbralBar').css('width', Math.min(100, Math.max(0, pctUmb)) + '%');
+                    $('#kpiCliUmbralWrap').removeClass('d-none');
+                } else {
+                    $('#kpiCliUmbralWrap').addClass('d-none');
+                }
+
+                // KPI 4: Semáforo de Estatus de la Línea WABA
+                renderSemaforoLineaCliente(el);
+
+                // Alertas prominentes ante observaciones de Tesorería
+                renderBannerObservacionesTesoreria(res.observaciones_tesoreria || []);
+            },
+            complete: function () {
+                if (typeof onDone === 'function') onDone();
+            }
+        });
+    }
+
+    $(document).on('click', '.btn-quick-estado-cli', function () {
+        const $pill = $(this);
+        const est = String($pill.attr('data-estado') || '');
+        $('.btn-quick-estado-cli').removeClass('active');
+        $pill.addClass('active');
+        $('#filter_estado').val(est);
+        cargarOrdenes(1);
+    });
+
+    $('#btnSeleccionarTodasPendientesCli').on('click', function () {
+        const $visibles = $('.chk-orden-multi');
+        if ($visibles.length > 0) {
+            $('#chkAllOrdenesPend').prop('checked', true).trigger('change');
+        } else {
+            abrirModalConsolidado(userSedeId, [], null);
+        }
     });
 
     if (isMaster) {
@@ -123,6 +362,9 @@ $(document).ready(function () {
     });
 
     $('#filter_estado, #filter_sede').on('change', function () {
+        const estVal = String($('#filter_estado').val() || '');
+        $('.btn-quick-estado-cli').removeClass('active');
+        $('.btn-quick-estado-cli[data-estado="' + estVal + '"]').addClass('active');
         cargarOrdenes(1);
     });
 
@@ -134,6 +376,8 @@ $(document).ready(function () {
             $('#filter_sede').val('');
         }
         $('#filter_estado').val('');
+        $('.btn-quick-estado-cli').removeClass('active');
+        $('.btn-quick-estado-cli[data-estado=""]').addClass('active');
         $('#filter_fecha_desde').val('');
         $('#filter_fecha_hasta').val('');
         cargarOrdenes(1, function () {
@@ -355,7 +599,7 @@ $(document).ready(function () {
 
                     const colSpan = isMaster ? 13 : 10;
                     if (!Array.isArray(res.data) || res.data.length === 0) {
-                        $tbody.append('<tr><td colspan="' + colSpan + '" class="text-center py-4 text-muted">No se encontraron órdenes para los filtros seleccionados</td></tr>');
+                        $tbody.append('<tr><td colspan="' + colSpan + '" class="text-center py-4 text-muted waba-empty-row-cell">No se encontraron órdenes para los filtros seleccionados</td></tr>');
                         $('#paginationContainer').attr('style', 'display: none !important;');
                         return;
                     }
@@ -366,10 +610,10 @@ $(document).ready(function () {
                         const estadoUpper = String(o.estado || '').toUpperCase();
                         const badge = renderEstadoBadge(o.estado);
 
-                        let chkCell = '<td class="text-center"><span class="text-muted small">-</span></td>';
+                        let chkCell = '<td class="text-center" data-label="Selección"><span class="text-muted small">-</span></td>';
                         if (estadoUpper === 'PENDIENTE') {
                             const isChecked = selectedMultiOrders[orderId] ? 'checked' : '';
-                            chkCell = '<td class="text-center"><input type="checkbox" class="form-check-input chk-orden-multi" value="' + escapeHtmlWaba(orderId) + '" ' + isChecked + '></td>';
+                            chkCell = '<td class="text-center" data-label="Seleccionar"><input type="checkbox" class="form-check-input chk-orden-multi" value="' + escapeHtmlWaba(orderId) + '" ' + isChecked + ' title="Marcar factura para pago directo o consolidado"></td>';
                         }
 
                         let pagoResumen = '<span class="text-muted small">-</span>';
@@ -382,10 +626,14 @@ $(document).ready(function () {
                         const cTotalNum = parseFloat(o.monto_total) || 0;
                         const cAbonadoNum = parseFloat(o.monto_abonado_usd) || 0;
                         const cSaldoNum = (o.saldo_pendiente_usd !== undefined) ? parseFloat(o.saldo_pendiente_usd) : (estadoUpper === 'PAGADO' ? 0 : cTotalNum);
+                        const cSaldoVes = parseFloat((cSaldoNum * currentBcvRate).toFixed(2));
                         let abonoSub = '';
                         if (cAbonadoNum > 0 && estadoUpper !== 'PAGADO') {
                             abonoSub = '<br><small class="text-success fw-semibold">Abonado: $' + escapeHtmlWaba(cAbonadoNum.toFixed(2)) + '</small>' +
                                        '<br><small class="text-danger fw-bold">Resta: $' + escapeHtmlWaba(cSaldoNum.toFixed(2)) + '</small>';
+                        }
+                        if (!isMaster && estadoUpper !== 'PAGADO' && cSaldoNum > 0) {
+                            abonoSub += '<br><small class="text-muted" style="font-size:0.71rem;">Bs. ' + escapeHtmlWaba(formatVesWaba(cSaldoVes)) + '</small>';
                         }
 
                         let colsPrecios = '';
@@ -393,11 +641,11 @@ $(document).ready(function () {
                             const cMeta = (parseFloat(o.costo_meta) || 0).toFixed(2);
                             const cMargen = (parseFloat(o.margen_ganancia) || 0).toFixed(2);
                             colsPrecios =
-                                '<td>$' + escapeHtmlWaba(cMeta) + '</td>' +
-                                '<td class="text-info fw-semibold">$' + escapeHtmlWaba(cMargen) + '</td>' +
-                                '<td class="fw-bold text-primary">$' + escapeHtmlWaba(cTotalNum.toFixed(2)) + abonoSub + '</td>';
+                                '<td data-label="Costo Base Meta">$' + escapeHtmlWaba(cMeta) + '</td>' +
+                                '<td class="text-info fw-semibold" data-label="Margen CRM">$' + escapeHtmlWaba(cMargen) + '</td>' +
+                                '<td class="fw-bold text-primary" data-label="Total / Saldo">$' + escapeHtmlWaba(cTotalNum.toFixed(2)) + abonoSub + '</td>';
                         } else {
-                            colsPrecios = '<td class="fw-bold text-primary">$' + escapeHtmlWaba(cTotalNum.toFixed(2)) + abonoSub + '</td>';
+                            colsPrecios = '<td class="fw-bold text-primary" data-label="Total / Saldo">$' + escapeHtmlWaba(cTotalNum.toFixed(2)) + abonoSub + '</td>';
                         }
 
                         let colNotif = '';
@@ -406,33 +654,39 @@ $(document).ready(function () {
                             const notifBadge = cantNotif > 0
                                 ? '<span class="badge bg-info text-dark"><i class="fas fa-check-double"></i> Enviada (' + escapeHtmlWaba(cantNotif) + ')</span>'
                                 : '<span class="badge bg-light text-dark border"><i class="fas fa-clock"></i> Pendiente</span>';
-                            colNotif = '<td>' + notifBadge + '</td>';
+                            colNotif = '<td data-label="Notificaciones">' + notifBadge + '</td>';
                         }
 
-                        const pdfHref = '../../imprimir_orden_waba.php?id=' + encodeURIComponent(orderId);
-                        let btns = '<a href="' + escapeHtmlWaba(pdfHref) + '" target="_blank" class="btn btn-outline-secondary" title="Imprimir Recibo / Aviso PDF"><i class="fas fa-file-pdf me-1"></i>PDF</a>';
-                        btns += '<button type="button" class="btn btn-outline-info btn-detalle" data-id="' + escapeHtmlWaba(orderId) + '" title="Ver Desglose"><i class="fas fa-list me-1"></i>Desglose</button>';
+                        const pdfHref = o.pdf_view_url || ('../../imprimir_orden_waba.php?id=' + encodeURIComponent(orderId));
+                        const pdfDownloadHref = o.pdf_download_url || ('../../imprimir_orden_waba.php?id=' + encodeURIComponent(orderId) + '&download=1');
+                        let btns = '<a href="' + escapeHtmlWaba(pdfDownloadHref) + '" class="btn btn-sm btn-outline-primary fw-semibold btn-descargar-orden-pdf" title="Descargar Orden de Cobro / Factura PDF en 1 clic"><i class="fas fa-download me-1"></i>PDF</a>';
+                        btns += '<a href="' + escapeHtmlWaba(pdfHref) + '" target="_blank" class="btn btn-sm btn-outline-secondary" title="Abrir vista de impresión PDF"><i class="fas fa-eye"></i></a>';
+                        btns += '<button type="button" class="btn btn-sm btn-outline-info btn-detalle" data-id="' + escapeHtmlWaba(orderId) + '" title="Ver Desglose de Consumo"><i class="fas fa-list me-1"></i>Desglose</button>';
 
                         if (estadoUpper === 'PENDIENTE') {
-                            btns += '<button type="button" class="btn btn-success text-white fw-semibold btn-pagar" data-id="' + escapeHtmlWaba(orderId) + '" title="Reportar Pago / Abono"><i class="fas fa-hand-holding-dollar me-1"></i>Reportar Pago</button>';
+                            btns += '<button type="button" class="btn btn-sm btn-success text-white fw-semibold btn-pagar" data-id="' + escapeHtmlWaba(orderId) + '" title="Reportar Pago Directo"><i class="fas fa-hand-holding-dollar me-1"></i>Reportar Pago</button>';
                             if (o.ultimo_pago_id) {
-                                btns += '<button type="button" class="btn btn-outline-warning text-dark btn-ver-pago-orden" data-id="' + escapeHtmlWaba(orderId) + '" title="Ver Historial de Intentos / Observaciones"><i class="fas fa-clock-rotate-left"></i></button>';
+                                btns += '<button type="button" class="btn btn-sm btn-outline-warning text-dark btn-ver-pago-orden" data-id="' + escapeHtmlWaba(orderId) + '" title="Ver Historial de Intentos / Observaciones de Tesorería"><i class="fas fa-clock-rotate-left"></i></button>';
                             }
                         } else if (estadoUpper === 'EN_REVISION') {
                             if (isMaster) {
-                                btns += '<button type="button" class="btn btn-warning text-dark fw-bold btn-ver-pago-orden" data-id="' + escapeHtmlWaba(orderId) + '" title="Verificar Pago Reportado"><i class="fas fa-magnifying-glass-dollar me-1"></i>Verificar Pago</button>';
+                                btns += '<button type="button" class="btn btn-sm btn-warning text-dark fw-bold btn-ver-pago-orden" data-id="' + escapeHtmlWaba(orderId) + '" title="Verificar Pago Reportado"><i class="fas fa-magnifying-glass-dollar me-1"></i>Verificar Pago</button>';
                             } else {
-                                btns += '<button type="button" class="btn btn-outline-dark btn-ver-pago-orden" data-id="' + escapeHtmlWaba(orderId) + '" title="Ver Expediente del Pago"><i class="fas fa-receipt me-1"></i>Ver Pago</button>';
+                                btns += '<button type="button" class="btn btn-sm btn-outline-dark btn-ver-pago-orden" data-id="' + escapeHtmlWaba(orderId) + '" title="Ver Seguimiento del Pago en Revisión"><i class="fas fa-receipt me-1"></i>Seguimiento</button>';
                             }
                         } else if (estadoUpper === 'PAGADO') {
-                            btns += '<button type="button" class="btn btn-outline-dark fw-semibold btn-ver-pago-orden" data-id="' + escapeHtmlWaba(orderId) + '" title="Ver Soporte y Auditar Pago"><i class="fas fa-receipt me-1"></i>Auditar Pago</button>';
+                            if (o.recibo_verificado_download_url || o.ultimo_pago_id) {
+                                const recVerDl = o.recibo_verificado_download_url || ('../../imprimir_orden_waba.php?id_pago=' + encodeURIComponent(o.ultimo_pago_id) + '&download=1');
+                                btns += '<a href="' + escapeHtmlWaba(recVerDl) + '" class="btn btn-sm btn-success text-white fw-semibold btn-descargar-recibo-verificado" title="Descargar Recibo de Pago Verificado en 1 clic"><i class="fas fa-file-circle-check me-1"></i>Recibo</a>';
+                            }
+                            btns += '<button type="button" class="btn btn-sm btn-outline-dark fw-semibold btn-ver-pago-orden" data-id="' + escapeHtmlWaba(orderId) + '" title="Ver Soporte y Expediente Conciliado"><i class="fas fa-receipt"></i></button>';
                         }
 
                         if (isMaster) {
                             if (estadoUpper === 'PENDIENTE') {
-                                btns += '<button type="button" class="btn btn-outline-primary btn-notificar" data-id="' + escapeHtmlWaba(orderId) + '" title="Reenviar Notificación"><i class="fas fa-paper-plane"></i></button>';
+                                btns += '<button type="button" class="btn btn-sm btn-outline-primary btn-notificar" data-id="' + escapeHtmlWaba(orderId) + '" title="Reenviar Notificación"><i class="fas fa-paper-plane"></i></button>';
                             }
-                            btns += '<button type="button" class="btn btn-outline-danger btn-eliminar" data-id="' + escapeHtmlWaba(orderId) + '" title="Eliminar Orden"><i class="fas fa-trash"></i></button>';
+                            btns += '<button type="button" class="btn btn-sm btn-outline-danger btn-eliminar" data-id="' + escapeHtmlWaba(orderId) + '" title="Eliminar Orden"><i class="fas fa-trash"></i></button>';
                         }
 
                         const codigoLabel = o.codigo_orden ? ('<br><small class="text-muted">' + escapeHtmlWaba(o.codigo_orden) + '</small>') : '';
@@ -451,16 +705,16 @@ $(document).ready(function () {
                         const tr =
                             '<tr>' +
                                 chkCell +
-                                '<td><b>#' + escapeHtmlWaba(orderId) + '</b>' + codigoLabel + corteBadge + '</td>' +
-                                '<td>' + escapeHtmlWaba(o.nombre_sede || '') + '</td>' +
-                                '<td>' + escapeHtmlWaba(o.fecha_desde || '') + '<br><small class="text-muted">al ' + escapeHtmlWaba(o.fecha_hasta || '') + '</small></td>' +
-                                '<td>' + vencBadge + '</td>' +
-                                '<td>' + escapeHtmlWaba(parseInt(o.mensajes_totales, 10) || 0) + '</td>' +
+                                '<td data-label="# Factura / Orden"><b>#' + escapeHtmlWaba(orderId) + '</b>' + codigoLabel + corteBadge + '</td>' +
+                                '<td data-label="Sede">' + escapeHtmlWaba(o.nombre_sede || '') + '</td>' +
+                                '<td data-label="Periodo"><span>' + escapeHtmlWaba(o.fecha_desde || '') + '<br><small class="text-muted">al ' + escapeHtmlWaba(o.fecha_hasta || '') + '</small></span></td>' +
+                                '<td data-label="Vencimiento"><span>' + vencBadge + '</span></td>' +
+                                '<td data-label="Mensajes">' + escapeHtmlWaba(parseInt(o.mensajes_totales, 10) || 0) + '</td>' +
                                 colsPrecios +
-                                '<td>' + badge + '</td>' +
-                                '<td>' + pagoResumen + '</td>' +
+                                '<td data-label="Estado">' + badge + '</td>' +
+                                '<td data-label="Método / Ref."><span>' + pagoResumen + '</span></td>' +
                                 colNotif +
-                                '<td class="text-end"><div class="btn-group btn-group-sm">' + btns + '</div></td>' +
+                                '<td class="text-end" data-label="Acciones"><div class="waba-action-stack">' + btns + '</div></td>' +
                             '</tr>';
                         $tbody.append(tr);
                     });
@@ -589,7 +843,7 @@ $(document).ready(function () {
                 currentPagosMap = {};
 
                 if (!Array.isArray(res.data) || res.data.length === 0) {
-                    $tbody.append('<tr><td colspan="8" class="text-center py-4 text-muted">No se encontraron pagos registrados con los filtros seleccionados.</td></tr>');
+                    $tbody.append('<tr><td colspan="8" class="text-center py-4 text-muted waba-empty-row-cell">No se encontraron pagos registrados con los filtros seleccionados.</td></tr>');
                     $('#paginationPagosContainer').attr('style', 'display: none !important;');
                     return;
                 }
@@ -619,29 +873,44 @@ $(document).ready(function () {
 
                     let motivoHtml = '';
                     if (estUpper === 'OBSERVADO_RECHAZADO' && p.motivo_observacion) {
-                        motivoHtml = '<div class="small text-danger mt-1" style="max-width: 230px;"><strong>Motivo:</strong> ' + escapeHtmlWaba(p.motivo_observacion) + '</div>';
+                        motivoHtml =
+                            '<div class="small text-danger bg-danger bg-opacity-10 border border-danger rounded p-1.5 px-2 mt-1" style="max-width: 260px;">' +
+                                '<strong><i class="fas fa-triangle-exclamation me-1"></i>Tesorería:</strong> ' + escapeHtmlWaba(p.motivo_observacion) +
+                            '</div>';
+                    } else if (!isMaster && (estUpper === 'REPORTADO' || estUpper === 'EN_REVISION')) {
+                        motivoHtml = '<div class="small text-muted mt-1" style="font-size:0.72rem;"><i class="fas fa-hourglass-half me-1"></i>En validación por Tesorería</div>';
+                    } else if (estUpper === 'VERIFICADO') {
+                        motivoHtml = '<div class="small text-success fw-semibold mt-1" style="font-size:0.72rem;"><i class="fas fa-certificate me-1"></i>Conciliado · Recibo disponible</div>';
                     }
 
                     const pdfUrl = p.recibo_pdf_url || ('../../imprimir_orden_waba.php?id_pago=' + encodeURIComponent(pid));
-                    let btns = '<a href="' + escapeHtmlWaba(pdfUrl) + '" target="_blank" class="btn btn-outline-secondary" title="Emitir Recibo de Pago PDF"><i class="fas fa-file-pdf me-1"></i>Recibo PDF</a>';
-                    btns += '<button type="button" class="btn btn-outline-dark fw-semibold btn-auditar-pago-tx" data-id-pago="' + escapeHtmlWaba(pid) + '"><i class="fas fa-shield-halved me-1"></i>' + (isMaster && (estUpper === 'REPORTADO' || estUpper === 'EN_REVISION') ? 'Verificar' : 'Auditar') + '</button>';
+                    const pdfDownloadUrl = p.recibo_pdf_download_url || ('../../imprimir_orden_waba.php?id_pago=' + encodeURIComponent(pid) + '&download=1');
+                    let btns = '';
+                    if (estUpper === 'VERIFICADO') {
+                        btns += '<a href="' + escapeHtmlWaba(pdfDownloadUrl) + '" class="btn btn-sm btn-success text-white fw-semibold btn-descargar-recibo-verificado" title="Descargar Recibo de Pago Verificado en 1 clic"><i class="fas fa-download me-1"></i>Recibo Verificado</a>';
+                        btns += '<a href="' + escapeHtmlWaba(pdfUrl) + '" target="_blank" class="btn btn-sm btn-outline-secondary" title="Abrir Recibo de Pago PDF"><i class="fas fa-eye"></i></a>';
+                    } else {
+                        btns += '<a href="' + escapeHtmlWaba(pdfDownloadUrl) + '" class="btn btn-sm btn-outline-secondary" title="Descargar Constancia de Reporte PDF en 1 clic"><i class="fas fa-download me-1"></i>PDF</a>';
+                    }
+                    btns += '<button type="button" class="btn btn-sm btn-outline-dark fw-semibold btn-auditar-pago-tx" data-id-pago="' + escapeHtmlWaba(pid) + '"><i class="fas fa-shield-halved me-1"></i>' + (isMaster && (estUpper === 'REPORTADO' || estUpper === 'EN_REVISION') ? 'Verificar' : 'Detalle') + '</button>';
 
                     if (estUpper === 'OBSERVADO_RECHAZADO' && subPorId === 0) {
-                        btns += '<button type="button" class="btn btn-warning text-dark fw-bold btn-subsanar-pago-tx" data-id-pago="' + escapeHtmlWaba(pid) + '"><i class="fas fa-rotate me-1"></i>Subsanar</button>';
+                        btns += '<button type="button" class="btn btn-sm btn-warning text-dark fw-bold btn-subsanar-pago-tx" data-id-pago="' + escapeHtmlWaba(pid) + '"><i class="fas fa-rotate me-1"></i>Subsanar</button>';
                     }
 
+                    const trClass = (estUpper === 'OBSERVADO_RECHAZADO' && subPorId === 0) ? ' class="table-warning"' : '';
                     const tr =
-                        '<tr>' +
-                            '<td><strong>' + escapeHtmlWaba(p.codigo_pago || ('PAG-' + pid)) + '</strong>' + tagsIntento + '</td>' +
-                            '<td>' + escapeHtmlWaba(p.nombre_sede || ('Sede #' + p.id_sede)) + '</td>' +
-                            '<td>' + facturasBadges + '</td>' +
-                            '<td class="small">' + escapeHtmlWaba(String(p.fecha_pago || '').substring(0, 16)) + '</td>' +
-                            '<td><span class="fw-semibold small">' + escapeHtmlWaba(p.metodo_pago || '-') + '</span><br><small class="text-muted">Ref: ' + escapeHtmlWaba(p.referencia_pago || '-') + '</small></td>' +
-                            '<td><strong class="text-primary">$' + escapeHtmlWaba((parseFloat(p.monto_total_usd) || 0).toFixed(2)) + ' USD</strong>' +
+                        '<tr' + trClass + '>' +
+                            '<td data-label="# Pago / Intento"><span><strong>' + escapeHtmlWaba(p.codigo_pago || ('PAG-' + pid)) + '</strong>' + tagsIntento + '</span></td>' +
+                            '<td data-label="Sede">' + escapeHtmlWaba(p.nombre_sede || ('Sede #' + p.id_sede)) + '</td>' +
+                            '<td data-label="Facturas Cubiertas"><span>' + facturasBadges + '</span></td>' +
+                            '<td class="small" data-label="Fecha Pago">' + escapeHtmlWaba(String(p.fecha_pago || '').substring(0, 16)) + '</td>' +
+                            '<td data-label="Método / Ref."><span><span class="fw-semibold small">' + escapeHtmlWaba(p.metodo_pago || '-') + '</span><br><small class="text-muted">Ref: ' + escapeHtmlWaba(p.referencia_pago || '-') + '</small></span></td>' +
+                            '<td data-label="Monto USD / BCV"><span><strong class="text-primary">$' + escapeHtmlWaba((parseFloat(p.monto_total_usd) || 0).toFixed(2)) + ' USD</strong>' +
                                 '<br><small class="text-success fw-semibold">Bs. ' + escapeHtmlWaba(formatVesWaba(p.monto_equivalente_ves || 0)) + '</small>' +
-                                '<br><small class="text-muted" style="font-size:0.68rem;">Tasa BCV: ' + escapeHtmlWaba((parseFloat(p.tasa_bcv) || 1).toFixed(4)) + '</small></td>' +
-                            '<td>' + renderEstadoPagoTxBadge(estUpper, subPorId) + motivoHtml + '</td>' +
-                            '<td class="text-end"><div class="btn-group btn-group-sm">' + btns + '</div></td>' +
+                                '<br><small class="text-muted" style="font-size:0.68rem;">Tasa BCV: ' + escapeHtmlWaba((parseFloat(p.tasa_bcv) || 1).toFixed(4)) + '</small></span></td>' +
+                            '<td data-label="Estatus Revisión"><span>' + renderEstadoPagoTxBadge(estUpper, subPorId) + motivoHtml + '</span></td>' +
+                            '<td class="text-end" data-label="Acciones"><div class="waba-action-stack">' + btns + '</div></td>' +
                         '</tr>';
                     $tbody.append(tr);
                 });
@@ -920,6 +1189,7 @@ $(document).ready(function () {
                             window.open(res.recibo_pdf_url, '_blank');
                         }
                     });
+                    cargarEstadoCuentaCliente();
                     cargarOrdenes(currentPage);
                     cargarPagosGenerados(1);
                 } else {
@@ -1004,6 +1274,7 @@ $(document).ready(function () {
                 $('#txVerMontoVes').text('Bs. ' + formatVesWaba(p.monto_equivalente_ves || 0));
                 $('#txVerNotas').text(String(p.notas_reporte || 'Sin observaciones'));
                 $('#btnTxDescargarReciboPdf').attr('href', p.recibo_pdf_url || ('../../imprimir_orden_waba.php?id_pago=' + encodeURIComponent(pid)));
+                $('#btnTxDescargarReciboDirecto').attr('href', p.recibo_pdf_download_url || ('../../imprimir_orden_waba.php?id_pago=' + encodeURIComponent(pid) + '&download=1'));
 
                 if (p.motivo_observacion) {
                     $('#txVerMotivoTexto').text(String(p.motivo_observacion));
@@ -1164,6 +1435,7 @@ $(document).ready(function () {
                     if (res && res.status === 'success') {
                         $('#modalAuditarPagoTx').modal('hide');
                         Swal.fire('Dictamen Registrado', String(res.message || 'Actualizado.'), decision === 'VERIFICADO' ? 'success' : 'info');
+                        cargarEstadoCuentaCliente();
                         cargarOrdenes(currentPage);
                         cargarPagosGenerados(currentPagosPage);
                     } else {
@@ -1208,6 +1480,7 @@ $(document).ready(function () {
                     const s = res.summary || {};
                     $('#lblOrdenSede').text(s.nombre_sede ? ('(' + String(s.nombre_sede) + ')') : '');
                     $('#lblTotalCobrar').text('$' + (parseFloat(s.monto_total) || 0).toFixed(2));
+                    $('#btnDetalleDescargarOrdenPdf').attr('href', s.pdf_download_url || ('../../imprimir_orden_waba.php?id=' + encodeURIComponent(idOrden) + '&download=1'));
 
                     if (isMaster) {
                         $('#lblDetalleCostoMeta').text('$' + (parseFloat(s.costo_meta) || 0).toFixed(2) + ' USD');
@@ -1389,6 +1662,7 @@ $(document).ready(function () {
                             window.open(res.recibo_pdf_url, '_blank');
                         }
                     });
+                    cargarEstadoCuentaCliente();
                     cargarOrdenes(currentPage);
                     cargarPagosGenerados(1);
                 } else {
@@ -1480,6 +1754,7 @@ $(document).ready(function () {
                         Swal.fire('¡Eliminado!', String(res.message || 'Orden eliminada.'), 'success');
                         delete selectedMultiOrders[idOrden];
                         actualizarBarraMultiSeleccion();
+                        cargarEstadoCuentaCliente();
                         cargarOrdenes(currentPage);
                         cargarPagosGenerados(currentPagosPage);
                     } else {

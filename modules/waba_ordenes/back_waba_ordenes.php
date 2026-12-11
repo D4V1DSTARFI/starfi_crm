@@ -39,6 +39,8 @@ function starfi_waba_table_columns(mysqli $con, string $table, bool $forceRefres
         'campanas_difusion'               => "SHOW COLUMNS FROM `campanas_difusion`",
         'campanas_difusion_destinatarios' => "SHOW COLUMNS FROM `campanas_difusion_destinatarios`",
         'campanas_cuotas_sede'            => "SHOW COLUMNS FROM `campanas_cuotas_sede`",
+        'mensajes_y_eventos'              => "SHOW COLUMNS FROM `mensajes_y_eventos`",
+        'conversaciones'                  => "SHOW COLUMNS FROM `conversaciones`",
     ];
 
     if (!isset($staticShowQueries[$table])) {
@@ -71,6 +73,8 @@ function starfi_waba_table_exists(mysqli $con, string $table): bool {
         'campanas_difusion_destinatarios' => "SHOW TABLES LIKE 'campanas_difusion_destinatarios'",
         'campanas_difusion'               => "SHOW TABLES LIKE 'campanas_difusion'",
         'cola_correos'                    => "SHOW TABLES LIKE 'cola_correos'",
+        'mensajes_y_eventos'              => "SHOW TABLES LIKE 'mensajes_y_eventos'",
+        'conversaciones'                  => "SHOW TABLES LIKE 'conversaciones'",
     ];
     if (!isset($staticChecks[$table])) {
         return false;
@@ -1677,8 +1681,9 @@ function starfi_register_waba_payment_tx(
             'estado_sede_mora'      => $moraSync['estado_facturacion'] ?? 'AL_DIA',
             'comprobante_ruta'      => $comprobanteRelPath,
             'comprobante_path'      => $comprobanteRelPath,
-            'comprobante_url'       => starfi_waba_receipt_secure_url($comprobanteRelPath),
-            'recibo_pdf_url'        => '../../imprimir_orden_waba.php?id_pago=' . $idPagoNuevo,
+            'comprobante_url'         => starfi_waba_receipt_secure_url($comprobanteRelPath),
+            'recibo_pdf_url'          => '../../imprimir_orden_waba.php?id_pago=' . $idPagoNuevo,
+            'recibo_pdf_download_url' => '../../imprimir_orden_waba.php?id_pago=' . $idPagoNuevo . '&download=1',
         ];
     } catch (Throwable $e) {
         if ($movedDestPath !== null && is_file($movedDestPath)) {
@@ -3785,6 +3790,983 @@ function starfi_delete_waba_order_tx(mysqli $con, int $id_orden, int $id_usuario
     }
 }
 
+/**
+ * [OT 4/5 - Subtarea 5 / CHK-SEC] Blindaje Absoluto de Privacidad Financiera:
+ * Elimina recursivamente cualquier clave o renglón mayorista/margen administrativo
+ * (`costo_meta`, `costo_meta_usd`, `costo_base`, `margen_ganancia`, `margen_neto`, `margen_cobrado`,
+ * `tipo_tarifa`, `valor`, `valor_tarifa`, `notas_negociacion` y filas de categoría `ADMIN`)
+ * de toda estructura de respuesta cuando el perfil NO es MASTER (`!$esMaster`).
+ */
+function starfi_sanitize_waba_payload_for_role(array $payload, bool $esMaster): array {
+    if ($esMaster) {
+        return $payload;
+    }
+
+    static $forbiddenKeys = [
+        'costo_meta'          => true,
+        'costo_meta_usd'      => true,
+        'costo_base'          => true,
+        '_costo_base'         => true,
+        '_costo_base_norm'    => true,
+        'costo_meta_estimado' => true,
+        'margen'              => true,
+        'margen_ganancia'     => true,
+        'margen_neto'         => true,
+        'margen_cobrado'      => true,
+        'tipo_tarifa'         => true,
+        'valor'               => true,
+        'valor_tarifa'        => true,
+        'notas_negociacion'   => true,
+    ];
+
+    $isList = array_keys($payload) === range(0, count($payload) - 1);
+    $clean = [];
+
+    foreach ($payload as $k => $v) {
+        if (is_string($k) && isset($forbiddenKeys[strtolower(trim($k))])) {
+            continue;
+        }
+        if (is_array($v)) {
+            if (isset($v['categoria']) && strtoupper(trim((string)$v['categoria'])) === 'ADMIN') {
+                continue;
+            }
+            $v = starfi_sanitize_waba_payload_for_role($v, false);
+        }
+        if ($isList) {
+            $clean[] = $v;
+        } else {
+            $clean[$k] = $v;
+        }
+    }
+
+    return $clean;
+}
+
+/**
+ * Construye el payload de detalle de orden (`get_order_details`) integrando el margen administrativo
+ * en el precio unitario final del cliente y garantizando 0 exposición de `costo_meta` / `margen_ganancia` a no-MASTER.
+ */
+function starfi_build_waba_order_details_payload(
+    mysqli $con,
+    int $id_orden,
+    bool $es_master,
+    int $id_sede_agente = 0
+): array {
+    if ($id_orden <= 0) {
+        return ['status' => 'error', 'http_code' => 400, 'message' => 'ID de orden inválido'];
+    }
+
+    $stmtOrd = $con->prepare("SELECT o.*, s.nombre_sede FROM waba_ordenes_cobro o JOIN sedes s ON o.id_sede = s.id WHERE o.id = ? LIMIT 1");
+    $ordenRaw = null;
+    if ($stmtOrd) {
+        $stmtOrd->bind_param("i", $id_orden);
+        $stmtOrd->execute();
+        $ordenRaw = $stmtOrd->get_result()->fetch_assoc();
+        $stmtOrd->close();
+    }
+
+    if (!$ordenRaw) {
+        return ['status' => 'error', 'http_code' => 404, 'message' => 'Orden no encontrada'];
+    }
+
+    $orden = starfi_normalize_waba_order_row($ordenRaw, $con);
+    if (!$es_master && intval($orden['id_sede']) !== $id_sede_agente) {
+        return ['status' => 'error', 'http_code' => 403, 'message' => 'Acceso denegado a esta orden'];
+    }
+
+    $raw_rows = [];
+    $costo_meta_sum = 0.0;
+    $margen_sum = 0.0;
+
+    $stmtDet = $con->prepare("SELECT * FROM waba_ordenes_detalles WHERE id_orden = ? ORDER BY id ASC");
+    if ($stmtDet) {
+        $stmtDet->bind_param("i", $id_orden);
+        $stmtDet->execute();
+        $res = $stmtDet->get_result();
+        while ($res && ($row = $res->fetch_assoc())) {
+            $cBaseRow = isset($row['costo_base']) ? floatval($row['costo_base']) : floatval($row['subtotal_usd'] ?? 0);
+            $row['_costo_base_norm'] = $cBaseRow;
+            if (strtoupper(trim((string)($row['categoria'] ?? ''))) === 'ADMIN') {
+                $margen_sum += $cBaseRow;
+            } else {
+                $costo_meta_sum += $cBaseRow;
+                $raw_rows[] = $row;
+            }
+        }
+        $stmtDet->close();
+    }
+
+    $monto_total_orden = round(max(0.0, floatval($orden['monto_total'] ?? 0)), 2);
+    if ($margen_sum <= 0 && floatval($orden['margen_ganancia'] ?? 0) > 0) {
+        $margen_sum = floatval($orden['margen_ganancia']);
+    }
+    if ($costo_meta_sum <= 0 && floatval($orden['costo_meta'] ?? 0) > 0) {
+        $costo_meta_sum = floatval($orden['costo_meta']);
+    }
+
+    $factor = ($costo_meta_sum > 0) ? (($costo_meta_sum + $margen_sum) / $costo_meta_sum) : 1.0;
+
+    $items_response = [];
+    $is_first = true;
+    $sumSubtotals = 0.0;
+    foreach ($raw_rows as $r) {
+        $c_base = floatval($r['_costo_base_norm']);
+        $vol    = intval($r['volumen']);
+        $grat   = intval($r['mensajes_gratuitos'] ?? 0);
+        $pag    = intval($r['mensajes_pagados'] ?? 0);
+        if ($pag <= 0 && $vol > 0 && $grat === 0) {
+            $pag = $vol;
+        }
+
+        $subtotal_final = $c_base * $factor;
+        if ($costo_meta_sum == 0 && $is_first) {
+            $subtotal_final = $monto_total_orden;
+        }
+        $is_first = false;
+
+        $subRounded = round($subtotal_final, 2);
+        $sumSubtotals = round($sumSubtotals + $subRounded, 2);
+
+        $divisor_unit = $pag > 0 ? $pag : ($vol > 0 ? $vol : 1);
+        $precio_unitario_final = $subRounded / $divisor_unit;
+
+        $item = [
+            'nombre_plantilla'      => (string)($r['nombre_plantilla'] ?? ''),
+            'categoria'             => strtoupper(trim((string)($r['categoria'] ?? 'MARKETING'))),
+            'volumen'               => $vol,
+            'mensajes_gratuitos'    => $grat,
+            'mensajes_pagados'      => $pag,
+            'precio_unitario_final' => round($precio_unitario_final, 4),
+            'subtotal_final'        => $subRounded,
+        ];
+        if ($es_master) {
+            $item['costo_base'] = round($c_base, 4);
+        }
+        $items_response[] = $item;
+    }
+
+    if (!empty($items_response) && $monto_total_orden > 0) {
+        $diffCent = round($monto_total_orden - $sumSubtotals, 2);
+        if (abs($diffCent) >= 0.01 && abs($diffCent) <= 0.05) {
+            $lastIdx = count($items_response) - 1;
+            $adjSub = round(max(0.0, floatval($items_response[$lastIdx]['subtotal_final']) + $diffCent), 2);
+            $divLast = max(1, intval($items_response[$lastIdx]['mensajes_pagados']) > 0 ? intval($items_response[$lastIdx]['mensajes_pagados']) : intval($items_response[$lastIdx]['volumen']));
+            $items_response[$lastIdx]['subtotal_final'] = $adjSub;
+            $items_response[$lastIdx]['precio_unitario_final'] = round($adjSub / $divLast, 4);
+        }
+    }
+
+    if (empty($items_response)) {
+        $vol_tot = intval($orden['mensajes_totales'] ?? 0);
+        $unit_f  = $vol_tot > 0 ? ($monto_total_orden / $vol_tot) : $monto_total_orden;
+        $item = [
+            'nombre_plantilla'      => 'Servicios de Mensajería Consolidada Meta (API)',
+            'categoria'             => 'CONSOLIDADO',
+            'volumen'               => $vol_tot,
+            'mensajes_gratuitos'    => 0,
+            'mensajes_pagados'      => $vol_tot,
+            'precio_unitario_final' => round($unit_f, 4),
+            'subtotal_final'        => round($monto_total_orden, 2),
+        ];
+        if ($es_master) {
+            $item['costo_base'] = round(floatval($orden['costo_meta'] ?? 0), 4);
+        }
+        $items_response[] = $item;
+    }
+
+    $summary = [
+        'id_orden'          => $id_orden,
+        'codigo_orden'      => $orden['codigo_orden'] ?? null,
+        'nombre_sede'       => $orden['nombre_sede'],
+        'estado'            => $orden['estado'],
+        'fecha_desde'       => $orden['fecha_desde'] ?? null,
+        'fecha_hasta'       => $orden['fecha_hasta'] ?? null,
+        'fecha_vencimiento' => $orden['fecha_vencimiento'] ?? null,
+        'monto_total'       => $monto_total_orden,
+        'monto_abonado_usd' => floatval($orden['monto_abonado_usd'] ?? 0),
+        'saldo_pendiente_usd' => floatval($orden['saldo_pendiente_usd'] ?? $monto_total_orden),
+        'metodo_pago'       => $orden['metodo_pago'] ?? null,
+        'referencia_pago'   => $orden['referencia_pago'] ?? null,
+        'fecha_pago'        => $orden['fecha_pago'] ?? null,
+        'notas_pago'        => $orden['notas_pago'] ?? null,
+        'comprobante_ruta'  => $orden['comprobante_ruta'] ?? null,
+        'comprobante_path'  => $orden['comprobante_path'] ?? null,
+        'comprobante_url'   => $orden['comprobante_url'] ?? null,
+        'pdf_view_url'      => '../../imprimir_orden_waba.php?id=' . $id_orden,
+        'pdf_download_url'  => '../../imprimir_orden_waba.php?id=' . $id_orden . '&download=1',
+    ];
+
+    if ($es_master) {
+        $summary['costo_meta']      = round(floatval($orden['costo_meta'] ?? 0), 2);
+        $summary['margen_ganancia'] = round(floatval($orden['margen_ganancia'] ?? 0), 2);
+    }
+
+    $payload = [
+        'status'    => 'success',
+        'is_master' => $es_master,
+        'summary'   => $summary,
+        'data'      => $items_response,
+    ];
+
+    return starfi_sanitize_waba_payload_for_role($payload, $es_master);
+}
+
+/**
+ * Calcula las fechas de inicio del ciclo abierto actual y la próxima fecha programada de corte
+ * según la configuración de la sede (`MENSUAL`, `QUINCENAL` o `SOLO_UMBRAL`).
+ */
+function starfi_compute_open_cycle_window(array $cfg, string $todayYmd): array {
+    $ts = strtotime($todayYmd) ?: time();
+    $year  = intval(date('Y', $ts));
+    $month = intval(date('n', $ts));
+    $day   = intval(date('j', $ts));
+    $ciclo = strtoupper(trim((string)($cfg['ciclo_corte'] ?? 'MENSUAL')));
+    $diaCorte = max(1, min(28, intval($cfg['dia_corte'] ?? 1)));
+
+    if ($ciclo === 'QUINCENAL') {
+        if ($day <= 15) {
+            $inicio = sprintf('%04d-%02d-01', $year, $month);
+            $prox   = sprintf('%04d-%02d-16', $year, $month);
+        } else {
+            $inicio = sprintf('%04d-%02d-16', $year, $month);
+            $prox   = date('Y-m-d', mktime(0, 0, 0, $month + 1, 1, $year));
+        }
+        return [
+            'ciclo_corte'            => 'QUINCENAL',
+            'inicio_ciclo'           => $inicio,
+            'proximo_corte_fecha'    => $prox,
+            'proximo_corte_etiqueta' => 'Corte Quincenal (' . $prox . ')',
+        ];
+    }
+
+    if ($ciclo === 'SOLO_UMBRAL') {
+        return [
+            'ciclo_corte'            => 'SOLO_UMBRAL',
+            'inicio_ciclo'           => sprintf('%04d-%02d-01', $year, $month),
+            'proximo_corte_fecha'    => null,
+            'proximo_corte_etiqueta' => 'Corte automático al alcanzar umbral USD',
+        ];
+    }
+
+    // MENSUAL (por defecto)
+    if ($diaCorte === 1) {
+        $inicio = sprintf('%04d-%02d-01', $year, $month);
+        $prox   = date('Y-m-d', mktime(0, 0, 0, $month + 1, 1, $year));
+    } elseif ($day >= $diaCorte) {
+        $inicio = sprintf('%04d-%02d-%02d', $year, $month, $diaCorte);
+        $prox   = date('Y-m-d', mktime(0, 0, 0, $month + 1, $diaCorte, $year));
+    } else {
+        $inicio = date('Y-m-d', mktime(0, 0, 0, $month - 1, $diaCorte, $year));
+        $prox   = sprintf('%04d-%02d-%02d', $year, $month, $diaCorte);
+    }
+
+    return [
+        'ciclo_corte'            => 'MENSUAL',
+        'inicio_ciclo'           => $inicio,
+        'proximo_corte_fecha'    => $prox,
+        'proximo_corte_etiqueta' => 'Corte Mensual (' . $prox . ')',
+    ];
+}
+
+/**
+ * [OT 4/5 - Subtarea 1 y Subtarea 5]
+ * Proyecta en tiempo real desde la BD local (`100% mysqli_prepare()`, 0 latencia cURL externa)
+ * el Consumo Acumulado en Curso (no facturado aún) antes del próximo corte programado o por umbral,
+ * devolviendo ÚNICAMENTE el monto final proyectado al cliente (0 exposición de costo_meta ni margen_ganancia a no-MASTER).
+ */
+function starfi_compute_local_unbilled_consumption(
+    mysqli $con,
+    int $idSede,
+    array $sedeCfg,
+    float $tasaBcv,
+    string $todayYmd = '',
+    bool $esMaster = false
+): array {
+    $hoy = ($todayYmd !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $todayYmd)) ? $todayYmd : date('Y-m-d');
+    $win = starfi_compute_open_cycle_window($sedeCfg, $hoy);
+
+    // Determinar punto inicial de búsqueda no facturado: día siguiente a la última orden activa o inicio del ciclo abierto
+    $searchStart = $win['inicio_ciclo'];
+    $stLastOrd = $con->prepare(
+        "SELECT DATE_FORMAT(MAX(DATE(fecha_hasta)), '%Y-%m-%d') AS max_hasta
+         FROM waba_ordenes_cobro
+         WHERE id_sede = ?
+           AND UPPER(TRIM(COALESCE(estado, ''))) NOT IN ('FUSIONADO', 'FUSIONADA', 'ANULADO', 'ANULADA')"
+    );
+    if ($stLastOrd) {
+        $stLastOrd->bind_param("i", $idSede);
+        if (@$stLastOrd->execute()) {
+            $rLo = $stLastOrd->get_result();
+            $rwLo = $rLo ? $rLo->fetch_assoc() : null;
+            if (!empty($rwLo['max_hasta']) && strtotime((string)$rwLo['max_hasta'])) {
+                $dayAfterLast = date('Y-m-d', strtotime((string)$rwLo['max_hasta'] . ' + 1 day'));
+                if ($dayAfterLast < $searchStart) {
+                    $searchStart = $dayAfterLast;
+                }
+            } else {
+                $earliest = WabaBillingGuardService::getEarliestBillableDate($con, $idSede, $win['inicio_ciclo']);
+                if ($earliest !== '' && $earliest < $searchStart) {
+                    $searchStart = $earliest;
+                }
+            }
+        }
+        $stLastOrd->close();
+    }
+
+    if ($searchStart > $hoy) {
+        $slices = [];
+    } else {
+        $slices = WabaBillingGuardService::resolveUnbilledSlices($con, $idSede, $searchStart, $hoy);
+    }
+
+    $costoUnitMktRef  = 0.0700;
+    $costoUnitUtilRef = 0.0150;
+    if (starfi_waba_table_exists($con, 'campanas_cuotas_sede')) {
+        $stCuota = $con->prepare("SELECT costo_marketing_usd, costo_utility_usd FROM campanas_cuotas_sede WHERE id_sede = ? LIMIT 1");
+        if ($stCuota) {
+            $stCuota->bind_param("i", $idSede);
+            if (@$stCuota->execute()) {
+                $rCu = $stCuota->get_result();
+                if ($rCu && ($rc = $rCu->fetch_assoc())) {
+                    if (floatval($rc['costo_marketing_usd']) > 0) {
+                        $costoUnitMktRef = floatval($rc['costo_marketing_usd']);
+                    }
+                    if (floatval($rc['costo_utility_usd']) > 0) {
+                        $costoUnitUtilRef = floatval($rc['costo_utility_usd']);
+                    }
+                }
+            }
+            $stCuota->close();
+        }
+    }
+
+    $hasCampDest = starfi_waba_table_exists($con, 'campanas_difusion_destinatarios');
+    $colsCamp    = $hasCampDest ? starfi_waba_table_columns($con, 'campanas_difusion') : [];
+    $colsDest    = $hasCampDest ? starfi_waba_table_columns($con, 'campanas_difusion_destinatarios') : [];
+    $hasMsgTable = starfi_waba_table_exists($con, 'mensajes_y_eventos') && starfi_waba_table_exists($con, 'conversaciones');
+    $colsMsg     = $hasMsgTable ? starfi_waba_table_columns($con, 'mensajes_y_eventos') : [];
+
+    $mensajesTotales     = 0;
+    $mensajesFacturables = 0;
+    $mensajesGratuitos   = 0;
+    $costoBaseInterno    = 0.0;
+
+    foreach ($slices as $sl) {
+        $desdeDt = $sl['desde'] . ' 00:00:00';
+        $hastaDt = $sl['hasta'] . ' 23:59:59';
+        $campIdsSlice = [];
+
+        if ($hasCampDest && !empty($colsDest)) {
+            $catExpr   = isset($colsCamp['template_category']) ? "c.template_category" : (isset($colsCamp['categoria_meta']) ? "c.categoria_meta" : "''");
+            $dateCamp  = isset($colsCamp['fecha_creacion']) ? "c.fecha_creacion" : "c.created_at";
+            $costExpr  = isset($colsDest['costo_usd'])
+                ? "CASE WHEN d.costo_usd > 0 THEN d.costo_usd WHEN c.costo_unitario_usd > 0 THEN c.costo_unitario_usd ELSE ? END"
+                : "CASE WHEN c.costo_unitario_usd > 0 THEN c.costo_unitario_usd ELSE ? END";
+            $sedeWhere = isset($colsDest['id_sede'])
+                ? "(d.id_sede = ? OR (d.id_sede = 0 AND c.id_sede = ?))"
+                : "c.id_sede = ?";
+
+            $sqlCampSl = "SELECT
+                            UPPER(COALESCE(NULLIF($catExpr, ''), 'MARKETING')) AS cat,
+                            COUNT(d.id) AS vol,
+                            COALESCE(SUM($costExpr), 0) AS costo_camp,
+                            GROUP_CONCAT(DISTINCT d.id_campana) AS camp_ids
+                          FROM campanas_difusion_destinatarios d
+                          LEFT JOIN campanas_difusion c ON d.id_campana = c.id
+                          WHERE $sedeWhere
+                            AND d.estado_envio IN ('ENVIADO', 'ENTREGADO', 'LEIDO', 'RESPONDIDO')
+                            AND (
+                                (d.fecha_envio >= ? AND d.fecha_envio <= ?)
+                                OR (d.fecha_envio IS NULL AND $dateCamp >= ? AND $dateCamp <= ?)
+                            )
+                          GROUP BY cat";
+            $stCampSl = $con->prepare($sqlCampSl);
+            if ($stCampSl) {
+                if (isset($colsDest['id_sede'])) {
+                    $stCampSl->bind_param("diissss", $costoUnitMktRef, $idSede, $idSede, $desdeDt, $hastaDt, $desdeDt, $hastaDt);
+                } else {
+                    $stCampSl->bind_param("dissss", $costoUnitMktRef, $idSede, $desdeDt, $hastaDt, $desdeDt, $hastaDt);
+                }
+                if (@$stCampSl->execute()) {
+                    $rCs = $stCampSl->get_result();
+                    while ($rCs && ($rc = $rCs->fetch_assoc())) {
+                        if (!empty($rc['camp_ids'])) {
+                            foreach (explode(',', (string)$rc['camp_ids']) as $cidRaw) {
+                                $cidInt = intval($cidRaw);
+                                if ($cidInt > 0) {
+                                    $campIdsSlice[$cidInt] = $cidInt;
+                                }
+                            }
+                        }
+                        $volC = intval($rc['vol'] ?? 0);
+                        $mensajesTotales     += $volC;
+                        $mensajesFacturables += $volC;
+                        $costoBaseInterno    += max(0.0, floatval($rc['costo_camp'] ?? 0));
+                    }
+                }
+                $stCampSl->close();
+            }
+        }
+
+        if ($hasMsgTable && !empty($colsMsg)) {
+            $excludeCampSql = "";
+            $msgTypes       = "iss";
+            $msgParams      = [$idSede, $desdeDt, $hastaDt];
+
+            if ($hasCampDest && !empty($campIdsSlice) && isset($colsMsg['id_mensaje_meta'])) {
+                $ph = implode(',', array_fill(0, count($campIdsSlice), '?'));
+                $convJoinCond = isset($colsDest['id_conversacion'])
+                    ? "AND (d2.id_conversacion = m.id_conversacion OR d2.id_conversacion = 0)"
+                    : "";
+                $excludeCampSql = " AND (
+                    m.origen != 'API_TRANSACCIONAL'
+                    OR m.id_mensaje_meta IS NULL
+                    OR m.id_mensaje_meta = ''
+                    OR NOT EXISTS (
+                        SELECT 1 FROM campanas_difusion_destinatarios d2
+                        WHERE d2.id_campana IN ($ph)
+                          $convJoinCond
+                          AND d2.id_mensaje_meta COLLATE utf8mb4_unicode_ci = m.id_mensaje_meta COLLATE utf8mb4_unicode_ci
+                    )
+                )";
+                foreach ($campIdsSlice as $cidParam) {
+                    $msgTypes   .= "i";
+                    $msgParams[] = intval($cidParam);
+                }
+            }
+
+            $dateColMsg = isset($colsMsg['timestamp']) ? 'm.timestamp' : 'm.fecha_hora';
+            $catColExpr = isset($colsMsg['categoria_meta'])
+                ? "UPPER(COALESCE(NULLIF(m.categoria_meta, ''), CASE WHEN m.origen = 'API_TRANSACCIONAL' THEN 'UTILITY' ELSE 'SERVICE' END))"
+                : "'SERVICE'";
+            $pagExpr    = isset($colsMsg['es_pagado']) ? "SUM(CASE WHEN m.es_pagado = 1 THEN 1 ELSE 0 END)" : "0";
+            $gratExpr   = isset($colsMsg['es_pagado']) ? "SUM(CASE WHEN m.es_pagado = 0 OR m.es_pagado IS NULL THEN 1 ELSE 0 END)" : "COUNT(m.id)";
+            $costColM   = isset($colsMsg['costo_meta_estimado']) ? "COALESCE(SUM(COALESCE(m.costo_meta_estimado, 0)), 0)" : "0";
+
+            $sqlMsgSl = "SELECT
+                            $catColExpr AS cat,
+                            COUNT(m.id) AS vol,
+                            $pagExpr AS pag,
+                            $gratExpr AS grat,
+                            $costColM AS costo_est
+                         FROM mensajes_y_eventos m
+                         INNER JOIN conversaciones conv ON m.id_conversacion = conv.id
+                         INNER JOIN lineas_whatsapp l ON conv.id_linea = l.id
+                         WHERE l.id_sede = ?
+                           AND m.origen != 'CLIENTE'
+                           AND COALESCE(m.estado_envio, '') != 'FALLIDO'
+                           AND $dateColMsg >= ?
+                           AND $dateColMsg <= ?
+                           $excludeCampSql
+                         GROUP BY cat";
+            $stMsgSl = $con->prepare($sqlMsgSl);
+            if ($stMsgSl) {
+                $stMsgSl->bind_param($msgTypes, ...$msgParams);
+                if (@$stMsgSl->execute()) {
+                    $rMs = $stMsgSl->get_result();
+                    while ($rMs && ($rm = $rMs->fetch_assoc())) {
+                        $catM  = (string)($rm['cat'] ?: 'SERVICE');
+                        $volM  = intval($rm['vol'] ?? 0);
+                        $pagM  = intval($rm['pag'] ?? 0);
+                        $gratM = intval($rm['grat'] ?? 0);
+                        $cEst  = max(0.0, floatval($rm['costo_est'] ?? 0));
+
+                        if ($cEst <= 0 && $pagM > 0) {
+                            $uFallback = ($catM === 'MARKETING')
+                                ? $costoUnitMktRef
+                                : (($catM === 'UTILITY' || $catM === 'AUTHENTICATION') ? $costoUnitUtilRef : 0.0);
+                            $cEst = $pagM * $uFallback;
+                        }
+
+                        $mensajesTotales     += $volM;
+                        $mensajesFacturables += $pagM;
+                        $mensajesGratuitos   += $gratM;
+                        $costoBaseInterno    += $cEst;
+                    }
+                }
+                $stMsgSl->close();
+            }
+        }
+    }
+
+    // Aplicar esquema comercial de la sede para proyectar ÚNICAMENTE el precio final cliente
+    $tipoTarifa  = strtoupper(trim((string)($sedeCfg['tipo_tarifa'] ?? 'PORCENTAJE')));
+    $valorTarifa = max(0.0, floatval($sedeCfg['valor'] ?? 10.0));
+    $limiteFact  = round(max(0.0, floatval($sedeCfg['limite_facturacion'] ?? 0.0)), 2);
+
+    if ($mensajesTotales === 0 && $costoBaseInterno <= 0.0) {
+        $costoClienteFinal = 0.00;
+    } elseif ($tipoTarifa === 'PORCENTAJE') {
+        $costoClienteFinal = $costoBaseInterno * (1 + ($valorTarifa / 100));
+    } elseif ($tipoTarifa === 'FIJA') {
+        $costoClienteFinal = $costoBaseInterno + ($mensajesTotales * $valorTarifa);
+    } elseif ($tipoTarifa === 'PORCENTAJE_VOLUMEN') {
+        $p = $mensajesTotales > 1000 ? ($valorTarifa / 2) : $valorTarifa;
+        $costoClienteFinal = $costoBaseInterno * (1 + ($p / 100));
+    } else {
+        $costoClienteFinal = $costoBaseInterno * 1.10;
+    }
+    $costoClienteFinal = round(max($costoBaseInterno, $costoClienteFinal), 2);
+    $proyectadoVes     = round($costoClienteFinal * max(0.0001, $tasaBcv), 2);
+    $pctUmbral         = ($limiteFact > 0) ? round(min(100.0, ($costoClienteFinal / $limiteFact) * 100), 1) : 0.0;
+
+    $periodoDesdeVisible = !empty($slices) ? (string)$slices[0]['desde'] : $win['inicio_ciclo'];
+
+    $resConsumo = [
+        'periodo_desde'          => $periodoDesdeVisible,
+        'periodo_hasta'          => $hoy,
+        'ciclo_corte'            => $win['ciclo_corte'],
+        'proximo_corte_fecha'    => $win['proximo_corte_fecha'],
+        'proximo_corte_etiqueta' => $win['proximo_corte_etiqueta'],
+        'mensajes_totales'       => $mensajesTotales,
+        'mensajes_facturables'   => $mensajesFacturables,
+        'mensajes_gratuitos'     => $mensajesGratuitos,
+        'monto_proyectado_usd'   => $costoClienteFinal,
+        'monto_proyectado_ves'   => $proyectadoVes,
+        'limite_facturacion_usd' => $limiteFact,
+        'porcentaje_umbral'      => $pctUmbral,
+    ];
+
+    if ($esMaster) {
+        $resConsumo['costo_meta']      = round($costoBaseInterno, 4);
+        $resConsumo['margen_ganancia'] = round(max(0.0, $costoClienteFinal - $costoBaseInterno), 4);
+    }
+
+    return starfi_sanitize_waba_payload_for_role($resConsumo, $esMaster);
+}
+
+/**
+ * [OT 4/5 - Subtareas 1, 2, 3, 4 y 5]
+ * Construye el Estado de Cuenta Ejecutivo y Panel de Autogestión para el Cliente / Gerente de Sede:
+ * 1) Saldo Total Por Pagar (USD + VES-First BCV + desglose Pendiente vs En Revisión).
+ * 2) Facturas Vencidas / Próximo Vencimiento.
+ * 3) Consumo Acumulado en Curso (proyección en vivo antes del próximo corte).
+ * 4) Semáforo de Estatus de la Línea WABA (VERDE / AMARILLO / ROJO).
+ * 5) Alertas Claras de Observaciones de Tesorería (`OBSERVADO_RECHAZADO` pendientes por subsanar).
+ * 6) Blindaje Absoluto de Privacidad (`0` exposición de `costo_meta` ni `margen_ganancia` a no-MASTER).
+ */
+function starfi_get_client_account_statement(
+    mysqli $con,
+    int $idSede,
+    bool $esMaster = false,
+    string $todayYmd = ''
+): array {
+    if ($idSede <= 0) {
+        return ['status' => 'error', 'http_code' => 400, 'message' => 'Sede no válida para consultar Estado de Cuenta.'];
+    }
+
+    $hoyYmd = ($todayYmd !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $todayYmd)) ? $todayYmd : date('Y-m-d');
+
+    $stSede = $con->prepare("SELECT * FROM sedes WHERE id = ? LIMIT 1");
+    $sedeRow = null;
+    if ($stSede) {
+        $stSede->bind_param("i", $idSede);
+        $stSede->execute();
+        $rS = $stSede->get_result();
+        $sedeRow = ($rS && $rS->num_rows > 0) ? $rS->fetch_assoc() : null;
+        $stSede->close();
+    }
+    if (!$sedeRow) {
+        return ['status' => 'error', 'http_code' => 404, 'message' => 'Sucursal no encontrada.'];
+    }
+
+    $moraEval = WabaBillingGuardService::evaluateAndSyncSedeMoraStatus($con, $idSede, null, $hoyYmd);
+    $estadoFactWaba = !empty($moraEval['estado_facturacion'])
+        ? strtoupper(trim((string)$moraEval['estado_facturacion']))
+        : strtoupper(trim((string)($sedeRow['estado_facturacion_waba'] ?? 'AL_DIA')));
+    $motivoSuspWaba = trim((string)($moraEval['motivo'] ?? ($sedeRow['motivo_suspension_waba'] ?? '')));
+
+    $bcv     = starfi_get_waba_bcv_rate($con);
+    $tasaBcv = max(0.0001, floatval($bcv['tasa_bcv'] ?? 1.0));
+    $sedeCfg = WabaBillingGuardService::getSedeBillingConfig($con, $idSede);
+    $diasAviso = max(1, intval($sedeCfg['dias_aviso_previo'] ?? 2));
+    $avisoHorizonYmd = date('Y-m-d', strtotime($hoyYmd . ' + ' . $diasAviso . ' days'));
+
+    // 1. Facturas / Órdenes de la Sede (KPI 1 Saldo Pendiente + KPI 2 Vencidas / Próximo Vencimiento)
+    $saldoTotalUsd        = 0.00;
+    $saldoTotalVes        = 0.00;
+    $saldoReportableUsd   = 0.00;
+    $saldoReportableVes   = 0.00;
+    $enRevisionUsd        = 0.00;
+    $enRevisionVes        = 0.00;
+    $totalPagadoVerifUsd  = 0.00;
+    $facturasAbiertasCnt  = 0;
+    $facturasPendCnt      = 0;
+    $facturasRevisionCnt  = 0;
+    $facturasPagadasCnt   = 0;
+
+    $vencidasCnt          = 0;
+    $montoVencidoUsd      = 0.00;
+    $montoVencidoVes      = 0.00;
+    $vencidaMasAntigua    = null;
+    $porVencerCnt         = 0;
+    $proximoVencimiento   = null;
+    $facturasPendientesQuick = [];
+
+    $stOrds = $con->prepare(
+        "SELECT o.*, s.nombre_sede
+         FROM waba_ordenes_cobro o
+         INNER JOIN sedes s ON s.id = o.id_sede
+         WHERE o.id_sede = ?
+           AND UPPER(TRIM(COALESCE(o.estado, ''))) NOT IN ('FUSIONADO', 'FUSIONADA', 'ANULADO', 'ANULADA')
+         ORDER BY COALESCE(o.fecha_vencimiento, o.fecha_hasta) ASC, o.id ASC"
+    );
+    if ($stOrds) {
+        $stOrds->bind_param("i", $idSede);
+        $stOrds->execute();
+        $rOrds = $stOrds->get_result();
+        while ($rOrds && ($ro = $rOrds->fetch_assoc())) {
+            $norm = starfi_normalize_waba_order_row($ro, $con, $sedeCfg);
+            $oid  = intval($norm['id'] ?? 0);
+            $est  = strtoupper(trim((string)($norm['estado'] ?? 'PENDIENTE')));
+            $mTot = round(max(0.0, floatval($norm['monto_total'] ?? 0)), 2);
+            $mAbo = round(max(0.0, floatval($norm['monto_abonado_usd'] ?? 0)), 2);
+            $sUsd = ($est === 'PAGADO') ? 0.00 : round(max(0.0, $mTot - $mAbo), 2);
+            $sVes = round($sUsd * $tasaBcv, 2);
+            $venc = (string)($norm['fecha_vencimiento'] ?? $hoyYmd);
+            $codVis = !empty($norm['codigo_orden'])
+                ? (string)$norm['codigo_orden']
+                : ('NC-' . date('Y', strtotime((string)$norm['fecha_emision'])) . '-' . str_pad((string)$oid, 4, '0', STR_PAD_LEFT));
+
+            if ($est === 'PAGADO') {
+                $facturasPagadasCnt++;
+                $totalPagadoVerifUsd = round($totalPagadoVerifUsd + $mTot, 2);
+                continue;
+            }
+
+            if (!in_array($est, ['PENDIENTE', 'EN_REVISION'], true)) {
+                continue;
+            }
+
+            $totalPagadoVerifUsd = round($totalPagadoVerifUsd + $mAbo, 2);
+            $facturasAbiertasCnt++;
+            $saldoTotalUsd = round($saldoTotalUsd + $sUsd, 2);
+            $saldoTotalVes = round($saldoTotalVes + $sVes, 2);
+
+            if ($est === 'PENDIENTE') {
+                $facturasPendCnt++;
+                $saldoReportableUsd = round($saldoReportableUsd + $sUsd, 2);
+                $saldoReportableVes = round($saldoReportableVes + $sVes, 2);
+            } else {
+                $facturasRevisionCnt++;
+                $enRevisionUsd = round($enRevisionUsd + $sUsd, 2);
+                $enRevisionVes = round($enRevisionVes + $sVes, 2);
+            }
+
+            $esVencidaHoy = ($venc < $hoyYmd && ($sUsd > 0.001 || $mTot <= 0.0));
+            $esPorVencerHoy = (!$esVencidaHoy && $est === 'PENDIENTE' && $venc >= $hoyYmd && $venc <= $avisoHorizonYmd);
+
+            if ($esVencidaHoy) {
+                $vencidasCnt++;
+                $montoVencidoUsd = round($montoVencidoUsd + $sUsd, 2);
+                $montoVencidoVes = round($montoVencidoVes + $sVes, 2);
+                if ($vencidaMasAntigua === null || $venc < $vencidaMasAntigua) {
+                    $vencidaMasAntigua = $venc;
+                }
+            } else {
+                if ($esPorVencerHoy) {
+                    $porVencerCnt++;
+                }
+                if ($proximoVencimiento === null || $venc < $proximoVencimiento['fecha_vencimiento']) {
+                    $diasRest = (int)round((strtotime($venc) - strtotime($hoyYmd)) / 86400);
+                    $proximoVencimiento = [
+                        'id_orden'          => $oid,
+                        'codigo_orden'      => $codVis,
+                        'fecha_vencimiento' => $venc,
+                        'dias_restantes'    => max(0, $diasRest),
+                        'saldo_usd'         => $sUsd,
+                        'saldo_ves'         => $sVes,
+                        'estado'            => $est,
+                    ];
+                }
+            }
+
+            $facturasPendientesQuick[] = [
+                'id'                  => $oid,
+                'codigo_orden'        => $codVis,
+                'fecha_desde'         => (string)($norm['fecha_desde'] ?? ''),
+                'fecha_hasta'         => (string)($norm['fecha_hasta'] ?? ''),
+                'fecha_emision'       => (string)($norm['fecha_emision'] ?? ''),
+                'fecha_vencimiento'   => $venc,
+                'mensajes_totales'    => intval($norm['mensajes_totales'] ?? 0),
+                'monto_total'         => $mTot,
+                'monto_abonado_usd'   => $mAbo,
+                'saldo_pendiente_usd' => $sUsd,
+                'saldo_pendiente_ves' => $sVes,
+                'estado'              => $est,
+                'es_vencida'          => $esVencidaHoy ? 1 : 0,
+                'por_vencer'          => $esPorVencerHoy ? 1 : 0,
+                'pdf_view_url'        => '../../imprimir_orden_waba.php?id=' . $oid,
+                'pdf_download_url'    => '../../imprimir_orden_waba.php?id=' . $oid . '&download=1',
+            ];
+        }
+        $stOrds->close();
+    }
+
+    // 2. KPI 3: Consumo Acumulado en Curso (no facturado aún)
+    $consumoEnCurso = starfi_compute_local_unbilled_consumption($con, $idSede, $sedeCfg, $tasaBcv, $hoyYmd, $esMaster);
+
+    // 3. Seguimiento en Vivo de Pagos Generados y Alertas de Observaciones de Tesorería (Subtarea 3)
+    $resumenPagos = [
+        'total_pagos'                 => 0,
+        'reportados_count'            => 0,
+        'en_revision_count'           => 0,
+        'verificados_count'           => 0,
+        'observados_pendientes_count' => 0,
+        'verificado_usd'              => 0.00,
+        'verificado_ves'              => 0.00,
+    ];
+    $observacionesTesoreria = [];
+    $ultimosPagos = [];
+
+    $colsPag = starfi_waba_table_columns($con, 'waba_ordenes_pagos');
+    if (!empty($colsPag)) {
+        $stSumP = $con->prepare(
+            "SELECT
+                COUNT(*) AS total_pagos,
+                COALESCE(SUM(CASE WHEN estado = 'REPORTADO' THEN 1 ELSE 0 END), 0) AS reportados_cnt,
+                COALESCE(SUM(CASE WHEN estado = 'EN_REVISION' THEN 1 ELSE 0 END), 0) AS en_revision_cnt,
+                COALESCE(SUM(CASE WHEN estado = 'VERIFICADO' THEN 1 ELSE 0 END), 0) AS verificados_cnt,
+                COALESCE(SUM(CASE WHEN estado = 'OBSERVADO_RECHAZADO' AND COALESCE(subsanado_por_pago_id, 0) = 0 THEN 1 ELSE 0 END), 0) AS obs_pend_cnt,
+                COALESCE(SUM(CASE WHEN estado = 'VERIFICADO' THEN monto_total_usd ELSE 0 END), 0) AS verif_usd,
+                COALESCE(SUM(CASE WHEN estado = 'VERIFICADO' THEN monto_equivalente_ves ELSE 0 END), 0) AS verif_ves
+             FROM waba_ordenes_pagos
+             WHERE id_sede = ?"
+        );
+        if ($stSumP) {
+            $stSumP->bind_param("i", $idSede);
+            $stSumP->execute();
+            $rSp = $stSumP->get_result();
+            if ($rSp && ($rowSp = $rSp->fetch_assoc())) {
+                $resumenPagos = [
+                    'total_pagos'                 => intval($rowSp['total_pagos']),
+                    'reportados_count'            => intval($rowSp['reportados_cnt']),
+                    'en_revision_count'           => intval($rowSp['en_revision_cnt']),
+                    'verificados_count'           => intval($rowSp['verificados_cnt']),
+                    'observados_pendientes_count' => intval($rowSp['obs_pend_cnt']),
+                    'verificado_usd'              => round(floatval($rowSp['verif_usd']), 2),
+                    'verificado_ves'              => round(floatval($rowSp['verif_ves']), 2),
+                ];
+            }
+            $stSumP->close();
+        }
+
+        // Pagos observados por Tesorería pendientes por subsanar
+        $stObs = $con->prepare(
+            "SELECT id, codigo_pago, id_sede, id_orden_principal, intento_nro, es_consolidado, cantidad_ordenes,
+                    metodo_pago, referencia_pago, banco_emisor, titular_emisor, telefono_emisor,
+                    fecha_pago, tasa_bcv, monto_total_usd, monto_equivalente_ves, comprobante_ruta,
+                    estado, motivo_observacion, fecha_verificacion
+             FROM waba_ordenes_pagos
+             WHERE id_sede = ?
+               AND estado = 'OBSERVADO_RECHAZADO'
+               AND COALESCE(subsanado_por_pago_id, 0) = 0
+             ORDER BY id DESC"
+        );
+        if ($stObs) {
+            $stObs->bind_param("i", $idSede);
+            $stObs->execute();
+            $rObs = $stObs->get_result();
+            while ($rObs && ($po = $rObs->fetch_assoc())) {
+                $pidObs = intval($po['id']);
+                $po['comprobante_url']         = starfi_waba_receipt_secure_url($po['comprobante_ruta'] ?? null);
+                $po['recibo_pdf_url']          = '../../imprimir_orden_waba.php?id_pago=' . $pidObs;
+                $po['recibo_pdf_download_url'] = '../../imprimir_orden_waba.php?id_pago=' . $pidObs . '&download=1';
+                $po['ordenes_items']           = [];
+                $observacionesTesoreria[$pidObs] = $po;
+            }
+            $stObs->close();
+        }
+
+        if (!empty($observacionesTesoreria)) {
+            $stObsIt = $con->prepare(
+                "SELECT id_pago, id_orden, codigo_orden, monto_orden_usd, monto_aplicado_usd, tasa_bcv, monto_aplicado_ves
+                 FROM waba_ordenes_pagos_items
+                 WHERE id_pago = ?
+                 ORDER BY id_orden ASC"
+            );
+            if ($stObsIt) {
+                foreach (array_keys($observacionesTesoreria) as $pidK) {
+                    $stObsIt->bind_param("i", $pidK);
+                    $stObsIt->execute();
+                    $rOi = $stObsIt->get_result();
+                    while ($rOi && ($oiRow = $rOi->fetch_assoc())) {
+                        $observacionesTesoreria[$pidK]['ordenes_items'][] = $oiRow;
+                    }
+                }
+                $stObsIt->close();
+            }
+        }
+
+        // Últimos 5 pagos generados por la sede para seguimiento rápido
+        $stRec = $con->prepare(
+            "SELECT id, codigo_pago, intento_nro, es_consolidado, cantidad_ordenes, metodo_pago, referencia_pago,
+                    fecha_pago, tasa_bcv, monto_total_usd, monto_equivalente_ves, estado, motivo_observacion,
+                    subsanado_por_pago_id, fecha_verificacion
+             FROM waba_ordenes_pagos
+             WHERE id_sede = ?
+             ORDER BY id DESC
+             LIMIT 5"
+        );
+        if ($stRec) {
+            $stRec->bind_param("i", $idSede);
+            $stRec->execute();
+            $rRec = $stRec->get_result();
+            while ($rRec && ($pr = $rRec->fetch_assoc())) {
+                $pidR = intval($pr['id']);
+                $pr['recibo_pdf_url']          = '../../imprimir_orden_waba.php?id_pago=' . $pidR;
+                $pr['recibo_pdf_download_url'] = '../../imprimir_orden_waba.php?id_pago=' . $pidR . '&download=1';
+                $ultimosPagos[] = $pr;
+            }
+            $stRec->close();
+        }
+    }
+
+    // 4. KPI 4: Semáforo de Estatus de la Línea WABA
+    $lineasTotalCnt   = 0;
+    $lineasActivasCnt = 0;
+    $numeroPrincipal  = '';
+    $lineasDetalle    = [];
+    $colsLin = starfi_waba_table_columns($con, 'lineas_whatsapp');
+    if (!empty($colsLin)) {
+        $stLinS = $con->prepare("SELECT id, numero_telefono, estado FROM lineas_whatsapp WHERE id_sede = ? ORDER BY (estado = 'ACTIVO') DESC, id ASC");
+        if ($stLinS) {
+            $stLinS->bind_param("i", $idSede);
+            $stLinS->execute();
+            $rLs = $stLinS->get_result();
+            while ($rLs && ($rl = $rLs->fetch_assoc())) {
+                $lineasTotalCnt++;
+                $estL = strtoupper(trim((string)($rl['estado'] ?? 'INACTIVO')));
+                if ($estL === 'ACTIVO') {
+                    $lineasActivasCnt++;
+                }
+                if ($numeroPrincipal === '' && !empty($rl['numero_telefono'])) {
+                    $numeroPrincipal = trim((string)$rl['numero_telefono']);
+                }
+                $lineasDetalle[] = [
+                    'id'              => intval($rl['id']),
+                    'numero_telefono' => trim((string)($rl['numero_telefono'] ?? '')),
+                    'estado'          => $estL,
+                ];
+            }
+            $stLinS->close();
+        }
+    }
+
+    $campanasFalloPagoCnt = 0;
+    if (starfi_waba_table_exists($con, 'campanas_difusion')) {
+        $stCf = $con->prepare("SELECT COUNT(*) AS c FROM campanas_difusion WHERE id_sede = ? AND estado = 'PAUSADA_FALLO_PAGO'");
+        if ($stCf) {
+            $stCf->bind_param("i", $idSede);
+            if (@$stCf->execute()) {
+                $rCf = $stCf->get_result();
+                $campanasFalloPagoCnt = intval(($rCf ? $rCf->fetch_assoc()['c'] : 0) ?? 0);
+            }
+            $stCf->close();
+        }
+    }
+
+    $obsPendCnt = intval($resumenPagos['observados_pendientes_count']);
+    $pagEnRevCnt = intval($resumenPagos['reportados_count']) + intval($resumenPagos['en_revision_count']);
+
+    if ($estadoFactWaba === 'SUSPENDIDA_POR_MORA') {
+        $semaforoColor  = 'ROJO';
+        $semaforoCodigo = 'SUSPENDIDA_POR_MORA';
+        $semaforoTitulo = 'SUSPENDIDA POR MORA';
+        $semaforoDesc   = $motivoSuspWaba !== ''
+            ? $motivoSuspWaba
+            : 'Envíos de difusión y plantillas pagas bloqueados preventivamente por facturas vencidas.';
+    } elseif ($campanasFalloPagoCnt > 0) {
+        $semaforoColor  = 'ROJO';
+        $semaforoCodigo = 'PAUSADA_FALLO_PAGO_META';
+        $semaforoTitulo = 'PAUSADA · INCIDENCIA META';
+        $semaforoDesc   = 'Se detectó pausa preventiva en ' . $campanasFalloPagoCnt . ' campaña(s) por elegibilidad financiera en Meta Cloud API.';
+    } elseif ($lineasTotalCnt > 0 && $lineasActivasCnt === 0) {
+        $semaforoColor  = 'ROJO';
+        $semaforoCodigo = 'LINEA_INACTIVA';
+        $semaforoTitulo = 'LÍNEA WABA INACTIVA';
+        $semaforoDesc   = 'La línea oficial de WhatsApp de esta sede se encuentra desactivada en configuración.';
+    } elseif ($obsPendCnt > 0) {
+        $semaforoColor  = 'AMARILLO';
+        $semaforoCodigo = 'OBSERVACION_TESORERIA';
+        $semaforoTitulo = 'ATENCIÓN · PAGO OBSERVADO';
+        $semaforoDesc   = 'Tesorería dejó observaciones en ' . $obsPendCnt . ' pago(s). Subsane el comprobante para completar su conciliación.';
+    } elseif ($vencidasCnt > 0) {
+        $semaforoColor  = 'AMARILLO';
+        $semaforoCodigo = 'FACTURAS_VENCIDAS';
+        $semaforoTitulo = 'ATENCIÓN · FACTURA VENCIDA';
+        $semaforoDesc   = 'Posee ' . $vencidasCnt . ' factura(s) vencida(s) por $' . number_format($montoVencidoUsd, 2) . ' USD. Reporte su pago para evitar suspensión.';
+    } elseif ($porVencerCnt > 0) {
+        $semaforoColor  = 'AMARILLO';
+        $semaforoCodigo = 'FACTURA_POR_VENCER';
+        $semaforoTitulo = 'OPERATIVA · POR VENCER';
+        $semaforoDesc   = 'Línea activa. Posee ' . $porVencerCnt . ' factura(s) próxima(s) a vencer en los próximos ' . $diasAviso . ' día(s).';
+    } elseif ($pagEnRevCnt > 0 || $facturasRevisionCnt > 0) {
+        $semaforoColor  = 'AMARILLO';
+        $semaforoCodigo = 'PAGO_EN_REVISION';
+        $semaforoTitulo = 'OPERATIVA · PAGO EN REVISIÓN';
+        $semaforoDesc   = 'Línea activa. Su soporte de pago se encuentra en verificación administrativa por Tesorería.';
+    } else {
+        $semaforoColor  = 'VERDE';
+        $semaforoCodigo = 'OPERATIVA_AL_DIA';
+        $semaforoTitulo = 'LÍNEA OPERATIVA · AL DÍA';
+        $semaforoDesc   = 'Envíos de campañas, plantillas y mensajería oficial WhatsApp API 100% habilitados.';
+    }
+
+    $result = [
+        'status'    => 'success',
+        'is_master' => $esMaster,
+        'sede'      => [
+            'id'                      => $idSede,
+            'nombre_sede'             => (string)($sedeRow['nombre_sede'] ?? ('Sede #' . $idSede)),
+            'estado_facturacion_waba' => $estadoFactWaba,
+        ],
+        'bcv' => $bcv,
+        'kpis_estado_cuenta' => [
+            'saldo_pendiente' => [
+                'saldo_total_usd'            => $saldoTotalUsd,
+                'saldo_total_ves'            => $saldoTotalVes,
+                'saldo_libre_reportable_usd' => $saldoReportableUsd,
+                'saldo_libre_reportable_ves' => $saldoReportableVes,
+                'en_revision_usd'            => $enRevisionUsd,
+                'en_revision_ves'            => $enRevisionVes,
+                'total_pagado_verificado_usd'=> $totalPagadoVerifUsd,
+                'facturas_abiertas_count'    => $facturasAbiertasCnt,
+                'facturas_pendientes_count'  => $facturasPendCnt,
+                'facturas_en_revision_count' => $facturasRevisionCnt,
+                'facturas_pagadas_count'     => $facturasPagadasCnt,
+            ],
+            'vencimiento' => [
+                'vencidas_count'            => $vencidasCnt,
+                'monto_vencido_usd'         => $montoVencidoUsd,
+                'monto_vencido_ves'         => $montoVencidoVes,
+                'vencida_mas_antigua_fecha' => $vencidaMasAntigua,
+                'por_vencer_count'          => $porVencerCnt,
+                'proximo_vencimiento'       => $proximoVencimiento,
+            ],
+            'consumo_en_curso' => $consumoEnCurso,
+            'estado_linea'     => [
+                'semaforo'                => $semaforoColor,
+                'codigo_estatus'          => $semaforoCodigo,
+                'etiqueta'                => $semaforoTitulo,
+                'descripcion'             => $semaforoDesc,
+                'numero_principal'        => $numeroPrincipal,
+                'lineas_activas_count'    => $lineasActivasCnt,
+                'lineas_total_count'      => $lineasTotalCnt,
+                'lineas'                  => $lineasDetalle,
+                'estado_facturacion_waba' => $estadoFactWaba,
+                'campanas_pausadas_meta'  => $campanasFalloPagoCnt,
+            ],
+        ],
+        'observaciones_tesoreria' => array_values($observacionesTesoreria),
+        'resumen_pagos'           => $resumenPagos,
+        'ultimos_pagos'           => $ultimosPagos,
+        'facturas_pendientes'     => $facturasPendientesQuick,
+    ];
+
+    return starfi_sanitize_waba_payload_for_role($result, $esMaster);
+}
+
 // Modo librería para cron_waba_billing.php y suites QA
 if (defined('WABA_BILLING_LIB_ONLY') && WABA_BILLING_LIB_ONLY === true) {
     return;
@@ -3843,6 +4825,7 @@ if ($action === 'install_cron') {
 
 // Acciones de gestión directa de órdenes requieren permiso waba_ordenes
 $ordenes_module_actions = [
+    'get_account_statement',
     'get_orders',
     'get_order_details',
     'report_payment',
@@ -4330,6 +5313,12 @@ if ($action === 'get_orders') {
         $res = $stmtData->get_result();
         while ($row = $res->fetch_assoc()) {
             $norm = starfi_normalize_waba_order_row($row, $con);
+            $oidNorm = intval($norm['id'] ?? 0);
+            $norm['pdf_view_url']     = '../../imprimir_orden_waba.php?id=' . $oidNorm;
+            $norm['pdf_download_url'] = '../../imprimir_orden_waba.php?id=' . $oidNorm . '&download=1';
+            if (!empty($norm['ultimo_pago_id'])) {
+                $norm['recibo_verificado_download_url'] = '../../imprimir_orden_waba.php?id_pago=' . intval($norm['ultimo_pago_id']) . '&download=1';
+            }
             if (!$es_master) {
                 unset($norm['costo_meta'], $norm['costo_meta_usd'], $norm['margen_ganancia']);
             }
@@ -4385,7 +5374,7 @@ if ($action === 'get_orders') {
         }
     }
 
-    echo json_encode([
+    $ordersPayload = starfi_sanitize_waba_payload_for_role([
         'status'        => 'success',
         'is_master'     => $es_master,
         'kpis'          => $kpis,
@@ -4394,148 +5383,51 @@ if ($action === 'get_orders') {
         'total_pages'   => $total_pages,
         'current_page'  => $page,
         'total_records' => $total_records,
-    ]);
+    ], $es_master);
+    echo json_encode($ordersPayload);
+    exit;
+}
+
+if ($action === 'get_account_statement') {
+    $reqSede = intval($_POST['id_sede'] ?? 0);
+    if (!$es_master) {
+        if ($id_sede_agente <= 0) {
+            http_response_code(403);
+            echo json_encode(['status' => 'error', 'message' => 'Usuario sin sede asignada.']);
+            exit;
+        }
+        if ($reqSede > 0 && $reqSede !== $id_sede_agente) {
+            http_response_code(403);
+            echo json_encode(['status' => 'error', 'message' => 'Acceso denegado: no puede consultar el estado de cuenta de otra sucursal.']);
+            exit;
+        }
+        $targetSede = $id_sede_agente;
+    } else {
+        $targetSede = $reqSede > 0 ? $reqSede : $id_sede_agente;
+    }
+
+    if ($targetSede <= 0) {
+        echo json_encode(['status' => 'error', 'message' => 'Seleccione una sede válida para consultar su Estado de Cuenta.']);
+        exit;
+    }
+
+    $stmtRes = starfi_get_client_account_statement($con, $targetSede, $es_master);
+    if (($stmtRes['status'] ?? '') !== 'success' && !empty($stmtRes['http_code'])) {
+        http_response_code(intval($stmtRes['http_code']));
+        unset($stmtRes['http_code']);
+    }
+    echo json_encode($stmtRes);
     exit;
 }
 
 if ($action === 'get_order_details') {
     $id_orden = intval($_POST['id_orden'] ?? 0);
-    if ($id_orden <= 0) {
-        echo json_encode(['status' => 'error', 'message' => 'ID de orden inválido']);
-        exit;
+    $detRes = starfi_build_waba_order_details_payload($con, $id_orden, $es_master, $id_sede_agente);
+    if (($detRes['status'] ?? '') !== 'success' && !empty($detRes['http_code'])) {
+        http_response_code(intval($detRes['http_code']));
+        unset($detRes['http_code']);
     }
-
-    $stmtOrd = $con->prepare("SELECT o.*, s.nombre_sede FROM waba_ordenes_cobro o JOIN sedes s ON o.id_sede = s.id WHERE o.id = ? LIMIT 1");
-    $ordenRaw = null;
-    if ($stmtOrd) {
-        $stmtOrd->bind_param("i", $id_orden);
-        $stmtOrd->execute();
-        $ordenRaw = $stmtOrd->get_result()->fetch_assoc();
-        $stmtOrd->close();
-    }
-
-    if (!$ordenRaw) {
-        echo json_encode(['status' => 'error', 'message' => 'Orden no encontrada']);
-        exit;
-    }
-
-    $orden = starfi_normalize_waba_order_row($ordenRaw, $con);
-    if (!$es_master && intval($orden['id_sede']) !== $id_sede_agente) {
-        http_response_code(403);
-        echo json_encode(['status' => 'error', 'message' => 'Acceso denegado a esta orden']);
-        exit;
-    }
-
-    $raw_rows = [];
-    $costo_meta_sum = 0.0;
-    $margen_sum = 0.0;
-
-    $stmtDet = $con->prepare("SELECT * FROM waba_ordenes_detalles WHERE id_orden = ? ORDER BY id ASC");
-    if ($stmtDet) {
-        $stmtDet->bind_param("i", $id_orden);
-        $stmtDet->execute();
-        $res = $stmtDet->get_result();
-        while ($res && ($row = $res->fetch_assoc())) {
-            $cBaseRow = isset($row['costo_base']) ? floatval($row['costo_base']) : floatval($row['subtotal_usd'] ?? 0);
-            $row['_costo_base_norm'] = $cBaseRow;
-            if (($row['categoria'] ?? '') === 'ADMIN') {
-                $margen_sum += $cBaseRow;
-            } else {
-                $costo_meta_sum += $cBaseRow;
-                $raw_rows[] = $row;
-            }
-        }
-        $stmtDet->close();
-    }
-
-    $monto_total_orden = floatval($orden['monto_total'] ?? 0);
-    if ($margen_sum <= 0 && floatval($orden['margen_ganancia'] ?? 0) > 0) {
-        $margen_sum = floatval($orden['margen_ganancia']);
-    }
-    if ($costo_meta_sum <= 0 && floatval($orden['costo_meta'] ?? 0) > 0) {
-        $costo_meta_sum = floatval($orden['costo_meta']);
-    }
-
-    $factor = ($costo_meta_sum > 0) ? (($costo_meta_sum + $margen_sum) / $costo_meta_sum) : 1.0;
-
-    $items_response = [];
-    $is_first = true;
-    foreach ($raw_rows as $r) {
-        $c_base = floatval($r['_costo_base_norm']);
-        $vol    = intval($r['volumen']);
-        $grat   = intval($r['mensajes_gratuitos'] ?? 0);
-        $pag    = intval($r['mensajes_pagados'] ?? 0);
-        if ($pag <= 0 && $vol > 0 && $grat === 0) {
-            $pag = $vol;
-        }
-
-        $subtotal_final = $c_base * $factor;
-        if ($costo_meta_sum == 0 && $is_first) {
-            $subtotal_final = $monto_total_orden;
-        }
-        $is_first = false;
-
-        $divisor_unit = $pag > 0 ? $pag : ($vol > 0 ? $vol : 1);
-        $precio_unitario_final = $subtotal_final / $divisor_unit;
-
-        $item = [
-            'nombre_plantilla'      => $r['nombre_plantilla'],
-            'categoria'             => $r['categoria'] ?? 'MARKETING',
-            'volumen'               => $vol,
-            'mensajes_gratuitos'    => $grat,
-            'mensajes_pagados'      => $pag,
-            'precio_unitario_final' => round($precio_unitario_final, 4),
-            'subtotal_final'        => round($subtotal_final, 2),
-        ];
-        if ($es_master) {
-            $item['costo_base'] = round($c_base, 4);
-        }
-        $items_response[] = $item;
-    }
-
-    if (empty($items_response)) {
-        $vol_tot = intval($orden['mensajes_totales'] ?? 0);
-        $unit_f  = $vol_tot > 0 ? ($monto_total_orden / $vol_tot) : $monto_total_orden;
-        $item = [
-            'nombre_plantilla'      => 'Servicios de Mensajería Consolidada Meta (API)',
-            'categoria'             => 'CONSOLIDADO',
-            'volumen'               => $vol_tot,
-            'mensajes_gratuitos'    => 0,
-            'mensajes_pagados'      => $vol_tot,
-            'precio_unitario_final' => round($unit_f, 4),
-            'subtotal_final'        => round($monto_total_orden, 2),
-        ];
-        if ($es_master) {
-            $item['costo_base'] = round(floatval($orden['costo_meta'] ?? 0), 4);
-        }
-        $items_response[] = $item;
-    }
-
-    $summary = [
-        'id_orden'         => $id_orden,
-        'nombre_sede'      => $orden['nombre_sede'],
-        'estado'           => $orden['estado'],
-        'monto_total'      => round($monto_total_orden, 2),
-        'metodo_pago'      => $orden['metodo_pago'] ?? null,
-        'referencia_pago'  => $orden['referencia_pago'] ?? null,
-        'fecha_pago'       => $orden['fecha_pago'] ?? null,
-        'notas_pago'       => $orden['notas_pago'] ?? null,
-        'comprobante_ruta' => $orden['comprobante_ruta'] ?? null,
-        'comprobante_path' => $orden['comprobante_path'] ?? null,
-        'comprobante_url'  => $orden['comprobante_url'] ?? null,
-    ];
-
-    if ($es_master) {
-        $summary['costo_meta']      = round(floatval($orden['costo_meta'] ?? 0), 2);
-        $summary['margen_ganancia'] = round(floatval($orden['margen_ganancia'] ?? 0), 2);
-    }
-
-    echo json_encode([
-        'status'    => 'success',
-        'is_master' => $es_master,
-        'summary'   => $summary,
-        'data'      => $items_response,
-    ]);
+    echo json_encode($detRes);
     exit;
 }
 
@@ -4735,16 +5627,18 @@ if ($action === 'get_pending_orders_sede') {
             $norm['codigo_visible'] = !empty($norm['codigo_orden'])
                 ? (string)$norm['codigo_orden']
                 : ('NC-' . date('Y', strtotime((string)$norm['fecha_emision'])) . '-' . str_pad((string)$norm['id'], 4, '0', STR_PAD_LEFT));
+            $norm['pdf_view_url']     = '../../imprimir_orden_waba.php?id=' . intval($norm['id']);
+            $norm['pdf_download_url'] = '../../imprimir_orden_waba.php?id=' . intval($norm['id']) . '&download=1';
             $ordenesPend[] = $norm;
         }
         $stPend->close();
     }
 
-    echo json_encode([
+    echo json_encode(starfi_sanitize_waba_payload_for_role([
         'status' => 'success',
         'bcv'    => $bcv,
         'data'   => $ordenesPend,
-    ]);
+    ], $es_master));
     exit;
 }
 
@@ -4897,10 +5791,11 @@ if ($action === 'get_payments') {
         while ($rL && ($rp = $rL->fetch_assoc())) {
             $pid = intval($rp['id']);
             $pagoIdsPage[] = $pid;
-            $rp['comprobante_url'] = starfi_waba_receipt_secure_url($rp['comprobante_ruta'] ?? null);
-            $rp['recibo_pdf_url']  = '../../imprimir_orden_waba.php?id_pago=' . $pid;
-            $rp['ordenes_items']   = [];
-            $rowsPagos[$pid]       = $rp;
+            $rp['comprobante_url']         = starfi_waba_receipt_secure_url($rp['comprobante_ruta'] ?? null);
+            $rp['recibo_pdf_url']          = '../../imprimir_orden_waba.php?id_pago=' . $pid;
+            $rp['recibo_pdf_download_url'] = '../../imprimir_orden_waba.php?id_pago=' . $pid . '&download=1';
+            $rp['ordenes_items']           = [];
+            $rowsPagos[$pid]               = $rp;
         }
         $stList->close();
     }
@@ -4927,7 +5822,7 @@ if ($action === 'get_payments') {
     }
 
     $bcv = starfi_get_waba_bcv_rate($con);
-    echo json_encode([
+    echo json_encode(starfi_sanitize_waba_payload_for_role([
         'status'        => 'success',
         'is_master'     => $es_master,
         'bcv'           => $bcv,
@@ -4936,7 +5831,7 @@ if ($action === 'get_payments') {
         'total_pages'   => $total_pages,
         'current_page'  => $page,
         'total_records' => $total_records,
-    ]);
+    ], $es_master));
     exit;
 }
 
@@ -4995,8 +5890,9 @@ if ($action === 'get_payment_detail') {
         exit;
     }
 
-    $pagoRow['comprobante_url'] = starfi_waba_receipt_secure_url($pagoRow['comprobante_ruta'] ?? null);
-    $pagoRow['recibo_pdf_url']  = '../../imprimir_orden_waba.php?id_pago=' . intval($pagoRow['id']);
+    $pagoRow['comprobante_url']         = starfi_waba_receipt_secure_url($pagoRow['comprobante_ruta'] ?? null);
+    $pagoRow['recibo_pdf_url']          = '../../imprimir_orden_waba.php?id_pago=' . intval($pagoRow['id']);
+    $pagoRow['recibo_pdf_download_url'] = '../../imprimir_orden_waba.php?id_pago=' . intval($pagoRow['id']) . '&download=1';
 
     $items = [];
     $stIt = $con->prepare(
@@ -5052,8 +5948,9 @@ if ($action === 'get_payment_detail') {
         $stWalk->execute();
         $rW = $stWalk->get_result();
         if ($rW && ($wRow = $rW->fetch_assoc())) {
-            $wRow['comprobante_url'] = starfi_waba_receipt_secure_url($wRow['comprobante_ruta'] ?? null);
-            $wRow['recibo_pdf_url']  = '../../imprimir_orden_waba.php?id_pago=' . intval($wRow['id']);
+            $wRow['comprobante_url']         = starfi_waba_receipt_secure_url($wRow['comprobante_ruta'] ?? null);
+            $wRow['recibo_pdf_url']          = '../../imprimir_orden_waba.php?id_pago=' . intval($wRow['id']);
+            $wRow['recibo_pdf_download_url'] = '../../imprimir_orden_waba.php?id_pago=' . intval($wRow['id']) . '&download=1';
             $historialIntentos[] = $wRow;
             $walkId = !empty($wRow['subsanado_por_pago_id']) ? intval($wRow['subsanado_por_pago_id']) : 0;
         } else {
@@ -5062,13 +5959,13 @@ if ($action === 'get_payment_detail') {
     }
     if ($stWalk) $stWalk->close();
 
-    echo json_encode([
+    echo json_encode(starfi_sanitize_waba_payload_for_role([
         'status'             => 'success',
         'is_master'          => $es_master,
         'pago'               => $pagoRow,
         'items'              => $items,
         'historial_intentos' => $historialIntentos,
-    ]);
+    ], $es_master));
     exit;
 }
 

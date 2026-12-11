@@ -1580,6 +1580,29 @@ if (!function_exists('starfi_build_waba_payment_receipt_pdf_from_db')) {
     }
 }
 
+if (!function_exists('starfi_resolve_waba_pdf_output_dest')) {
+    /**
+     * [OT 4/5 - Subtarea 4] Determina el destino FPDF::Output():
+     * - 'D' (descarga directa en 1 clic con Content-Disposition: attachment) cuando ?download=1
+     * - 'I' (visualización inline en navegador) por defecto
+     */
+    function starfi_resolve_waba_pdf_output_dest(array $queryParams): string {
+        $dl = strtolower(trim((string)($queryParams['download'] ?? '')));
+        return in_array($dl, ['1', 'true', 'yes', 'attachment'], true) ? 'D' : 'I';
+    }
+}
+
+if (!function_exists('starfi_sanitize_waba_pdf_filename')) {
+    function starfi_sanitize_waba_pdf_filename(string $rawName): string {
+        $clean = preg_replace('/[^A-Za-z0-9._-]+/', '_', trim($rawName));
+        $clean = trim((string)$clean, '_');
+        if ($clean === '' || strtolower(substr($clean, -4)) !== '.pdf') {
+            $clean = ($clean !== '' ? $clean : 'Documento_WABA') . '.pdf';
+        }
+        return $clean;
+    }
+}
+
 // Modo librería para pruebas unitarias / QA sin despacho HTTP inmediato
 if (defined('STARFI_PDF_LIB_MODE') && STARFI_PDF_LIB_MODE === true) {
     return;
@@ -1663,7 +1686,9 @@ if ($id_pago > 0) {
         $tempFiles = [];
         try {
             $pdfPago = starfi_create_waba_payment_receipt_fpdf($vmPago, $tempFiles);
-            $pdfPago->Output('I', 'Recibo_Pago_' . $vmPago['codigo_documento'] . '.pdf');
+            $destModePago = starfi_resolve_waba_pdf_output_dest($_GET);
+            $fileNamePago = starfi_sanitize_waba_pdf_filename('Recibo_Pago_' . $vmPago['codigo_documento'] . '.pdf');
+            $pdfPago->Output($destModePago, $fileNamePago);
         } finally {
             foreach ($tempFiles as $tf) {
                 if ($tf !== '' && is_file($tf)) {
@@ -1897,8 +1922,10 @@ if (($_GET['format'] ?? '') !== 'html') {
     $tempFiles = [];
     try {
         $pdf = starfi_create_waba_order_fpdf($vm, $tempFiles);
-        $prefix_file = ($vm['estado_orden'] === 'PAGADO') ? 'Recibo_Pago_' : 'Aviso_Cobro_';
-        $pdf->Output('I', $prefix_file . $vm['codigo_documento'] . '.pdf');
+        $prefix_file = ($vm['estado_orden'] === 'PAGADO') ? 'Recibo_Pago_' : 'Orden_Cobro_';
+        $destModeOrd = starfi_resolve_waba_pdf_output_dest($_GET);
+        $fileNameOrd = starfi_sanitize_waba_pdf_filename($prefix_file . $vm['codigo_documento'] . '.pdf');
+        $pdf->Output($destModeOrd, $fileNameOrd);
     } finally {
         foreach ($tempFiles as $tf) {
             if ($tf !== '' && is_file($tf)) {

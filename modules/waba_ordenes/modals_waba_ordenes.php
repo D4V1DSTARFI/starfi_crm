@@ -52,7 +52,10 @@
                 </div>
                 <?php endif; ?>
             </div>
-            <div class="modal-footer">
+            <div class="modal-footer flex-wrap gap-2">
+                <a href="#" id="btnDetalleDescargarOrdenPdf" class="btn btn-primary fw-semibold">
+                    <i class="fas fa-download me-1"></i> Descargar Orden PDF
+                </a>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
             </div>
         </div>
@@ -182,7 +185,7 @@
 
                         <div class="col-12">
                             <label class="form-label fw-semibold small" id="lblPagoComprobante" for="pago_comprobante">Comprobante Adjunto (Imagen o PDF)</label>
-                            <input type="file" name="comprobante" id="pago_comprobante" class="form-control" accept=".jpg,.jpeg,.png,.webp,.pdf">
+                            <input type="file" name="comprobante" id="pago_comprobante" class="form-control" autocomplete="off" accept=".jpg,.jpeg,.png,.webp,.pdf">
                             <small class="text-muted">Formatos aceptados: JPG, PNG, WEBP o PDF (Máx. 5MB).</small>
                         </div>
 
@@ -591,7 +594,7 @@
 
                                     <div class="col-12">
                                         <label class="form-label small fw-semibold" for="cons_comprobante">Comprobante Digital (JPG, PNG, WEBP o PDF · Máx. 5 MB)</label>
-                                        <input type="file" name="comprobante" id="cons_comprobante" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp,.pdf">
+                                        <input type="file" name="comprobante" id="cons_comprobante" class="form-control form-control-sm" autocomplete="off" accept=".jpg,.jpeg,.png,.webp,.pdf">
                                     </div>
 
                                     <div class="col-12">
@@ -723,9 +726,12 @@
                     </div>
                 </div>
             </div>
-            <div class="modal-footer bg-light">
-                <a href="#" target="_blank" id="btnTxDescargarReciboPdf" class="btn btn-primary fw-bold">
-                    <i class="fas fa-file-pdf me-1"></i> Emitir Recibo de Pago PDF Auditable
+            <div class="modal-footer bg-light flex-wrap gap-2">
+                <a href="#" id="btnTxDescargarReciboDirecto" class="btn btn-success fw-bold">
+                    <i class="fas fa-download me-1"></i> Descargar Recibo PDF (1 Clic)
+                </a>
+                <a href="#" target="_blank" id="btnTxDescargarReciboPdf" class="btn btn-outline-primary fw-semibold">
+                    <i class="fas fa-file-pdf me-1"></i> Abrir / Imprimir PDF
                 </a>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
             </div>

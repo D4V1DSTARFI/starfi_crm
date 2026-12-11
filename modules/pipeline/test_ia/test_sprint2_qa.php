@@ -2712,6 +2712,312 @@ if ($con) {
                 strpos($authSrcCamp3, 'var(--starfi-primary, #E85B14)') !== false &&
                 strpos($campViewSrcOt3, '#selectSedeActiva:disabled') !== false
             );
+
+            // =====================================================================
+            // BLOQUE OT DESGLOSADA 4/5: Vista Dedicada "Mis Facturas y Estado de Cuenta" (Cliente/Sede),
+            // Selección 1:N, Seguimiento y Alertas de Tesorería, Descarga PDF 1 Clic y Blindaje Privacidad CHK-SEC
+            // =====================================================================
+            echo "\n[OT 4/5] Verificando Portal Cliente Mis Facturas y Estado de Cuenta, Consumo en Curso, Semáforo, Alertas Tesorería, PDF 1 Clic y Privacidad 0 costo_meta/margen...\n";
+
+            $wabaViewSrcOt4 = (string)file_get_contents($root . '/modules/waba_ordenes/waba_ordenes.php');
+            $wabaModSrcOt4  = (string)file_get_contents($root . '/modules/waba_ordenes/modals_waba_ordenes.php');
+            $wabaJsSrcOt4   = (string)file_get_contents($root . '/modules/waba_ordenes/funciones_waba_ordenes.js');
+            $wabaBackSrcOt4 = (string)file_get_contents($root . '/modules/waba_ordenes/back_waba_ordenes.php');
+            $impSrcOt4      = (string)file_get_contents($root . '/imprimir_orden_waba.php');
+
+            $hoyOt4 = '2026-12-11';
+            $hoyRealBcvOt4 = date('Y-m-d');
+            $con->query(
+                "INSERT INTO waba_tasas_bcv (fecha_valor, tasa_usd_ves, fuente, es_manual, registrado_por)
+                 VALUES ('$hoyRealBcvOt4', 1000.0000, 'BCV_OT4_QA', 1, 1)
+                 ON DUPLICATE KEY UPDATE tasa_usd_ves = 1000.0000, fuente = 'BCV_OT4_QA', es_manual = 1"
+            );
+
+            $con->query("INSERT INTO sedes (id, id_empresa, nombre_sede, estado, gerente_nombre, gerente_email, estado_facturacion_waba) VALUES (9957, 1, 'QA Sede Portal Cliente OT4', 'ACTIVO', 'Gerente Cliente OT4', 'cliente.ot4@starfi.com', 'AL_DIA')");
+            $con->query("INSERT INTO lineas_whatsapp (id_sede, numero_telefono, meta_app_id, meta_token, id_negocio, estado) VALUES (9957, '+584149957001', 'qa_phone_9957', 'temp_token', 'qa_waba_9957', 'ACTIVO')");
+            $con->query(
+                "INSERT INTO waba_tarifas_sede (id_sede, tipo_tarifa, valor, limite_facturacion, ciclo_corte, dia_corte, dias_gracia, dias_aviso_previo, bloqueo_mora_activo, notas_negociacion)
+                 VALUES (9957, 'PORCENTAJE', 20.0000, 50.00, 'MENSUAL', 1, 5, 2, 0, 'CONFIDENCIAL_ACUERDO_MAYORISTA_9957')"
+            );
+
+            // Factura A vencida ($10.00 Meta + $2.00 Margen = $12.00 Cliente) y Factura B próxima a vencer ($20.00 Meta + $4.00 Margen = $24.00 Cliente)
+            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9957, 'NC-2026-9957A', '2026-11-01', '2026-11-30', '2026-12-01', '2026-12-05', 100, 10.0000, 2.0000, 12.0000, 'PENDIENTE')");
+            $idOrdOt4A = (int)$con->insert_id;
+            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9957, 'NC-2026-9957B', '2026-12-01', '2026-12-05', '2026-12-06', '2026-12-20', 200, 20.0000, 4.0000, 24.0000, 'PENDIENTE')");
+            $idOrdOt4B = (int)$con->insert_id;
+
+            // Desglose con renglón ADMIN confidencial para validar integración en precio final y 0 exposición de ADMIN/costo_base
+            $con->query("INSERT INTO waba_ordenes_detalles (id_orden, nombre_plantilla, categoria, costo_base, volumen, mensajes_gratuitos, mensajes_pagados) VALUES ($idOrdOt4B, 'Mensajes de Marketing (Campañas y Difusión)', 'MARKETING', 20.0000, 200, 0, 200)");
+            $con->query("INSERT INTO waba_ordenes_detalles (id_orden, nombre_plantilla, categoria, costo_base, volumen, mensajes_gratuitos, mensajes_pagados) VALUES ($idOrdOt4B, 'Margen Administrativo (CRM)', 'ADMIN', 4.0000, 1, 0, 0)");
+
+            // Consumo acumulado en curso NO facturado aún (posterior a 2026-12-05: 10 destinatarios entregados a $0.1000 costo Meta = $1.00 Meta -> +20% tarifa = $1.20 USD proyectado al cliente)
+            $con->query("INSERT INTO campanas_difusion (id_sede, id_usuario, `$nameColCamp`, `$tplColCamp`, categoria_meta, costo_unitario_usd, total_destinatarios, enviados, estado) VALUES (9957, 1, 'QA Campana Consumo Curso OT4', 'starfi_difusion_directa', 'MARKETING', 0.1000, 10, 10, 'COMPLETADA')");
+            $idCampConsOt4 = (int)$con->insert_id;
+            for ($iCons = 1; $iCons <= 10; $iCons++) {
+                $telCons = '5841499571' . str_pad((string)$iCons, 2, '0', STR_PAD_LEFT);
+                $wamidCons = 'wamid.QA_OT4_CONS_' . $iCons;
+                $con->query("INSERT INTO campanas_difusion_destinatarios (id_campana, id_sede, nombre, telefono, id_mensaje_meta, estado_envio, costo_usd, fecha_envio) VALUES ($idCampConsOt4, 9957, 'Cli Curso $iCons', '$telCons', '$wamidCons', 'ENTREGADO', 0.1000, '2026-12-08 10:30:00')");
+            }
+
+            // [OT4-01] Estado de Cuenta Cliente con los 4 KPIs (Saldo Pendiente, Vencidas/Próx. Vencimiento, Consumo en Curso y Semáforo de Línea)
+            $stmtCliInitial = starfi_get_client_account_statement($con, 9957, false, $hoyOt4);
+            $kpisCliInit = $stmtCliInitial['kpis_estado_cuenta'] ?? [];
+
+            // Activar bloqueo_mora_activo = 1 para comprobar transición del Semáforo a ROJO (SUSPENDIDA_POR_MORA)
+            $con->query("UPDATE waba_tarifas_sede SET bloqueo_mora_activo = 1 WHERE id_sede = 9957");
+            $stmtCliMoraRojo = starfi_get_client_account_statement($con, 9957, false, $hoyOt4);
+            $semRojo = $stmtCliMoraRojo['kpis_estado_cuenta']['estado_linea']['semaforo'] ?? '';
+
+            qa_check("[OT4-01] Vista dedicada 'Mis Facturas y Estado de Cuenta' entrega los 4 KPIs exactos: Saldo Por Pagar ($36.00 / Bs. 36.000,00), Vencidas (1 / Próx. 2026-12-20 en 9 días), Consumo en Curso ($1.20 USD / 10 msjs / 2.4% umbral) y Semáforo Línea WABA",
+                ($stmtCliInitial['status'] ?? '') === 'success' &&
+                abs(floatval($kpisCliInit['saldo_pendiente']['saldo_total_usd'] ?? 0) - 36.00) < 0.01 &&
+                abs(floatval($kpisCliInit['saldo_pendiente']['saldo_total_ves'] ?? 0) - 36000.00) < 0.01 &&
+                intval($kpisCliInit['saldo_pendiente']['facturas_pendientes_count'] ?? 0) === 2 &&
+                intval($kpisCliInit['vencimiento']['vencidas_count'] ?? 0) === 1 &&
+                abs(floatval($kpisCliInit['vencimiento']['monto_vencido_usd'] ?? 0) - 12.00) < 0.01 &&
+                ($kpisCliInit['vencimiento']['proximo_vencimiento']['codigo_orden'] ?? '') === 'NC-2026-9957B' &&
+                intval($kpisCliInit['vencimiento']['proximo_vencimiento']['dias_restantes'] ?? -1) === 9 &&
+                intval($kpisCliInit['consumo_en_curso']['mensajes_facturables'] ?? 0) === 10 &&
+                abs(floatval($kpisCliInit['consumo_en_curso']['monto_proyectado_usd'] ?? 0) - 1.20) < 0.01 &&
+                abs(floatval($kpisCliInit['consumo_en_curso']['porcentaje_umbral'] ?? 0) - 2.4) < 0.11 &&
+                ($kpisCliInit['consumo_en_curso']['proximo_corte_fecha'] ?? '') === '2027-01-01' &&
+                ($kpisCliInit['estado_linea']['semaforo'] ?? '') === 'AMARILLO' &&
+                ($kpisCliInit['estado_linea']['numero_principal'] ?? '') === '+584149957001' &&
+                $semRojo === 'ROJO' &&
+                strpos($wabaViewSrcOt4, 'Mis Facturas y Estado de Cuenta') !== false &&
+                strpos($wabaViewSrcOt4, 'id="panelEstadoCuentaCliente"') !== false &&
+                strpos($wabaViewSrcOt4, 'id="kpiCliSaldoTotalUsd"') !== false &&
+                strpos($wabaViewSrcOt4, 'id="kpiCliConsumoUsd"') !== false &&
+                strpos($wabaViewSrcOt4, 'id="kpiCliSemaforoCard"') !== false
+            );
+
+            // [OT4-02] Selección individual o múltiple de facturas pendientes para Reportar Pago directo desde el panel del cliente + bloqueo cross-sede
+            $crossSedePayAttempt = starfi_register_waba_payment_tx(
+                $con,
+                [['id_orden' => $idOrdOt4A, 'monto_aplicado_usd' => 12.00]],
+                ['metodo_pago' => 'Zelle', 'referencia_pago' => 'QA-OT4-CROSS-SEDE', 'fecha_pago' => '2026-12-11 11:00:00'],
+                null,
+                2,
+                false,
+                9955 // Agente de otra sede intentando pagar factura de sede 9957
+            );
+
+            $clientMultiPay = starfi_register_waba_payment_tx(
+                $con,
+                [
+                    ['id_orden' => $idOrdOt4A, 'monto_aplicado_usd' => 12.00],
+                    ['id_orden' => $idOrdOt4B, 'monto_aplicado_usd' => 24.00],
+                ],
+                [
+                    'metodo_pago'     => 'Transferencia',
+                    'referencia_pago' => 'QA-OT4-MULTI-0001',
+                    'banco_emisor'    => 'Banesco (0134)',
+                    'titular_emisor'  => 'Sede Cliente OT4 C.A.',
+                    'fecha_pago'      => '2026-12-11 11:15:00',
+                    'notas_pago'      => 'Pago directo multi-factura desde Estado de Cuenta',
+                ],
+                [
+                    'name'     => 'soporte_ot4_1.png',
+                    'tmp_name' => $tmpValidPngFile,
+                    'error'    => UPLOAD_ERR_OK,
+                    'size'     => (int)@filesize($tmpValidPngFile),
+                ],
+                2,
+                false,
+                9957
+            );
+            $idPagoOt4_1 = intval($clientMultiPay['id_pago'] ?? 0);
+            if (!empty($clientMultiPay['comprobante_ruta'])) {
+                $createdReceiptPaths[] = $root . '/' . ltrim((string)$clientMultiPay['comprobante_ruta'], '/');
+            }
+
+            qa_check("[OT4-02] Cliente selecciona 1 o múltiples facturas pendientes para Reportar Pago directo ($36.00 USD / Bs. 36.000,00 VES-First) con aislamiento estricto por sede",
+                ($crossSedePayAttempt['status'] ?? '') === 'error' &&
+                ($clientMultiPay['status'] ?? '') === 'success' &&
+                $idPagoOt4_1 > 0 &&
+                intval($clientMultiPay['cantidad_ordenes'] ?? 0) === 2 &&
+                abs(floatval($clientMultiPay['monto_total_usd'] ?? 0) - 36.00) < 0.01 &&
+                abs(floatval($clientMultiPay['monto_equivalente_ves'] ?? 0) - 36000.00) < 0.01 &&
+                strpos($wabaViewSrcOt4, 'id="barraAutogestionCliente"') !== false &&
+                strpos($wabaViewSrcOt4, 'id="btnSeleccionarTodasPendientesCli"') !== false &&
+                strpos($wabaJsSrcOt4, 'btn-quick-estado-cli') !== false
+            );
+
+            // [OT4-03] Seguimiento en vivo de Pagos Generados del cliente + Alertas claras ante observaciones de Tesorería
+            $obsTesoreriaOt4 = starfi_verify_waba_payment_tx(
+                $con,
+                $idPagoOt4_1,
+                'OBSERVADO_RECHAZADO',
+                'Referencia de transferencia con dígito faltante en captura adjunta',
+                1
+            );
+            $stmtCliAfterObs = starfi_get_client_account_statement($con, 9957, false, $hoyOt4);
+            $obsListCli = $stmtCliAfterObs['observaciones_tesoreria'] ?? [];
+
+            // El cliente subsana desde la alerta de Tesorería y MASTER verifica -> Semáforo pasa a VERDE y 0 observaciones pendientes
+            $subClientOt4 = starfi_register_waba_payment_tx(
+                $con,
+                [],
+                [
+                    'id_pago_origen'  => $idPagoOt4_1,
+                    'metodo_pago'     => 'Transferencia',
+                    'referencia_pago' => 'QA-OT4-MULTI-0001-OK',
+                    'banco_emisor'    => 'Banesco (0134)',
+                    'titular_emisor'  => 'Sede Cliente OT4 C.A.',
+                    'fecha_pago'      => '2026-12-11 11:45:00',
+                    'notas_pago'      => 'Captura completa subsanada desde alerta de Tesorería',
+                ],
+                [
+                    'name'     => 'soporte_ot4_2.png',
+                    'tmp_name' => $tmpValidPngFile,
+                    'error'    => UPLOAD_ERR_OK,
+                    'size'     => (int)@filesize($tmpValidPngFile),
+                ],
+                2,
+                false,
+                9957
+            );
+            $idPagoOt4_2 = intval($subClientOt4['id_pago'] ?? 0);
+            if (!empty($subClientOt4['comprobante_ruta'])) {
+                $createdReceiptPaths[] = $root . '/' . ltrim((string)$subClientOt4['comprobante_ruta'], '/');
+            }
+            $verMasterOt4 = starfi_verify_waba_payment_tx($con, $idPagoOt4_2, 'VERIFICADO', 'Conciliado conforme en banco', 1);
+            $stmtCliSolvente = starfi_get_client_account_statement($con, 9957, false, $hoyOt4);
+
+            qa_check("[OT4-03] Seguimiento en vivo expone alertas prominentes de Tesorería (motivo + botón Subsanar) y al conciliarse pasa a VERDE (OPERATIVA_AL_DIA) con $0.00 pendiente",
+                ($obsTesoreriaOt4['status'] ?? '') === 'success' &&
+                count($obsListCli) === 1 &&
+                intval($obsListCli[0]['id'] ?? 0) === $idPagoOt4_1 &&
+                strpos((string)($obsListCli[0]['motivo_observacion'] ?? ''), 'dígito faltante') !== false &&
+                intval($stmtCliAfterObs['resumen_pagos']['observados_pendientes_count'] ?? 0) === 1 &&
+                ($subClientOt4['status'] ?? '') === 'success' &&
+                ($verMasterOt4['status'] ?? '') === 'success' &&
+                count($stmtCliSolvente['observaciones_tesoreria'] ?? ['x']) === 0 &&
+                intval($stmtCliSolvente['resumen_pagos']['verificados_count'] ?? 0) === 1 &&
+                abs(floatval($stmtCliSolvente['kpis_estado_cuenta']['saldo_pendiente']['saldo_total_usd'] ?? -1)) < 0.01 &&
+                ($stmtCliSolvente['kpis_estado_cuenta']['estado_linea']['semaforo'] ?? '') === 'VERDE' &&
+                ($stmtCliSolvente['kpis_estado_cuenta']['estado_linea']['codigo_estatus'] ?? '') === 'OPERATIVA_AL_DIA' &&
+                strpos($wabaViewSrcOt4, 'id="bannerObservacionesTesoreria"') !== false &&
+                strpos($wabaJsSrcOt4, 'function renderBannerObservacionesTesoreria(') !== false
+            );
+
+            // [OT4-04] Descarga directa en 1 clic (?download=1 -> Output('D')) de Orden de Cobro PDF y Recibos de Pago Verificados + Diseño Responsivo + autocomplete="off"
+            $destDownloadMode = starfi_resolve_waba_pdf_output_dest(['download' => '1']);
+            $destInlineMode   = starfi_resolve_waba_pdf_output_dest([]);
+            $safeNameTest     = starfi_sanitize_waba_pdf_filename('Orden_Cobro_NC-2026-9957B.pdf');
+            $detClientOt4B    = starfi_build_waba_order_details_payload($con, $idOrdOt4B, false, 9957);
+            $reciboVerBinOt4  = starfi_build_waba_payment_receipt_pdf_from_db($con, $idPagoOt4_2);
+
+            // Verificar que el 100% de <input> (no hidden/checkbox/radio) y <textarea> en waba_ordenes.php y modals_waba_ordenes.php posean autocomplete="off"
+            $missingAutoWaba = [];
+            foreach (['waba_ordenes.php' => $wabaViewSrcOt4, 'modals_waba_ordenes.php' => $wabaModSrcOt4] as $fNameW => $srcW) {
+                if (preg_match_all('/<(input|textarea)\b[^>]*>/i', $srcW, $mInputsW)) {
+                    foreach ($mInputsW[0] as $tagW) {
+                        if (preg_match('/\btype\s*=\s*["\'](?:hidden|checkbox|radio)["\']/i', $tagW)) {
+                            continue;
+                        }
+                        if (stripos($tagW, 'autocomplete="off"') === false) {
+                            $missingAutoWaba[] = $fNameW . ':' . trim($tagW);
+                        }
+                    }
+                }
+            }
+
+            qa_check("[OT4-04] Descarga directa PDF en 1 clic (?download=1 -> FPDF 'D') operativa para Órdenes y Recibos Verificados, diseño responsivo móvil/escritorio (.waba-responsive-table) y 100% autocomplete=\"off\"",
+                $destDownloadMode === 'D' &&
+                $destInlineMode === 'I' &&
+                $safeNameTest === 'Orden_Cobro_NC-2026-9957B.pdf' &&
+                strpos((string)($detClientOt4B['summary']['pdf_download_url'] ?? ''), '&download=1') !== false &&
+                strpos((string)($subClientOt4['recibo_pdf_download_url'] ?? ''), '&download=1') !== false &&
+                substr($reciboVerBinOt4, 0, 5) === '%PDF-' &&
+                strpos($wabaJsSrcOt4, 'btn-descargar-orden-pdf') !== false &&
+                strpos($wabaJsSrcOt4, 'btn-descargar-recibo-verificado') !== false &&
+                strpos($wabaViewSrcOt4, 'waba-responsive-table') !== false &&
+                strpos($wabaViewSrcOt4, 'data-label') !== false &&
+                empty($missingAutoWaba),
+                implode(' | ', $missingAutoWaba)
+            );
+
+            // [OT4-05] Blindaje absoluto de privacidad (CHK-SEC): 0 exposición en JSON, DOM y PDF de costo_meta ni margen_ganancia a no-MASTER
+            $detCrossSede403 = starfi_build_waba_order_details_payload($con, $idOrdOt4B, false, 9955);
+            $detMasterOt4B   = starfi_build_waba_order_details_payload($con, $idOrdOt4B, true, 0);
+
+            $jsonClientStatement = (string)json_encode($stmtCliInitial, JSON_UNESCAPED_UNICODE);
+            $jsonClientDetails   = (string)json_encode($detClientOt4B, JSON_UNESCAPED_UNICODE);
+            $sanitizedMockTest   = starfi_sanitize_waba_payload_for_role([
+                'monto_total'     => 24.00,
+                'costo_meta'      => 20.00,
+                'costo_meta_usd'  => 20.00,
+                'margen_ganancia' => 4.00,
+                'margen_neto'     => 4.00,
+                'tipo_tarifa'     => 'PORCENTAJE',
+                'valor'           => 20.00,
+                'nested'          => [
+                    'costo_base'        => 20.00,
+                    'notas_negociacion' => 'SECRETO',
+                    'items'             => [
+                        ['categoria' => 'MARKETING', 'subtotal_final' => 24.00, 'costo_base' => 20.00],
+                        ['categoria' => 'ADMIN', 'nombre_plantilla' => 'Margen Administrativo (CRM)', 'subtotal_final' => 4.00],
+                    ],
+                ],
+            ], false);
+            $jsonSanitizedMock = (string)json_encode($sanitizedMockTest, JSON_UNESCAPED_UNICODE);
+
+            // Verificar ViewModel y PDF de la Orden B (donde costo_meta = 20.00 y margen_ganancia = 4.00 con fila ADMIN en detalles)
+            $ordBRowRawOt4 = $con->query("SELECT * FROM waba_ordenes_cobro WHERE id = $idOrdOt4B")->fetch_assoc();
+            $detBRowsOt4   = [];
+            $rDetBOt4 = $con->query("SELECT * FROM waba_ordenes_detalles WHERE id_orden = $idOrdOt4B ORDER BY id ASC");
+            while ($rDetBOt4 && ($dRowB = $rDetBOt4->fetch_assoc())) {
+                $detBRowsOt4[] = $dRowB;
+            }
+            $vmOrdBOt4 = starfi_prepare_waba_order_view_model(
+                $ordBRowRawOt4,
+                ['id' => 9957, 'nombre_sede' => 'QA Sede Portal Cliente OT4'],
+                [],
+                ['nombre_comercial' => 'QA Sede Portal Cliente OT4', 'razon_social' => 'QA Sede Portal Cliente OT4 C.A.', 'rif' => 'J-99570011-0'],
+                $detBRowsOt4
+            );
+            $jsonVmOrdBOt4 = (string)json_encode($vmOrdBOt4, JSON_UNESCAPED_UNICODE);
+            $pdfOrdBBinOt4 = starfi_build_waba_order_pdf_binary(
+                $con,
+                $ordBRowRawOt4,
+                ['id' => 9957, 'nombre_sede' => 'QA Sede Portal Cliente OT4'],
+                [],
+                ['nombre_comercial' => 'QA Sede Portal Cliente OT4', 'razon_social' => 'QA Sede Portal Cliente OT4 C.A.', 'rif' => 'J-99570011-0'],
+                $detBRowsOt4
+            );
+
+            // Renderizar modales como no-MASTER ($es_master = false) para certificar 0 nodos DOM de Costo Base Meta / Margen Administrativo
+            $es_master = false;
+            $id_sede_agente = 9957;
+            $sedes = [['id' => 9957, 'nombre_sede' => 'QA Sede Portal Cliente OT4']];
+            if (!defined('STARFI_MODALS_ALLOWED')) {
+                define('STARFI_MODALS_ALLOWED', true);
+            }
+            ob_start();
+            include $root . '/modules/waba_ordenes/modals_waba_ordenes.php';
+            $clientModalsDomHtml = (string)ob_get_clean();
+
+            $forbiddenLeakRegex = '/(costo_meta|costo_base|margen_ganancia|margen_neto|margen_cobrado|notas_negociacion|CONFIDENCIAL_ACUERDO_MAYORISTA|Margen Administrativo)/i';
+
+            qa_check("[OT4-05] Blindaje absoluto CHK-SEC: 0 exposición de costo_meta, costo_base ni margen_ganancia en JSON, DOM no-MASTER y PDF (mientras MASTER conserva visibilidad completa y cross-sede devuelve 403)",
+                intval($detCrossSede403['http_code'] ?? 0) === 403 &&
+                !preg_match($forbiddenLeakRegex, $jsonClientStatement) &&
+                !preg_match($forbiddenLeakRegex, $jsonClientDetails) &&
+                !preg_match($forbiddenLeakRegex, $jsonSanitizedMock) &&
+                !preg_match($forbiddenLeakRegex, $jsonVmOrdBOt4) &&
+                !preg_match($forbiddenLeakRegex, $pdfOrdBBinOt4) &&
+                stripos($clientModalsDomHtml, 'Costo Base Meta') === false &&
+                stripos($clientModalsDomHtml, 'Margen Administrativo CRM') === false &&
+                stripos($clientModalsDomHtml, 'lblDetalleCostoMeta') === false &&
+                stripos($clientModalsDomHtml, 'lblDetalleMargen') === false &&
+                stripos($clientModalsDomHtml, 'modalConfigCicloMora') === false &&
+                count($detClientOt4B['data'] ?? []) === 1 &&
+                abs(floatval($detClientOt4B['data'][0]['subtotal_final'] ?? 0) - 24.00) < 0.01 &&
+                abs(floatval($detClientOt4B['data'][0]['precio_unitario_final'] ?? 0) - 0.1200) < 0.0001 &&
+                abs(floatval($detMasterOt4B['summary']['costo_meta'] ?? 0) - 20.00) < 0.01 &&
+                abs(floatval($detMasterOt4B['summary']['margen_ganancia'] ?? 0) - 4.00) < 0.01
+            );
         } finally {
             if (is_file($tmpFakeMimeFile)) {
                 @unlink($tmpFakeMimeFile);
@@ -2730,7 +3036,7 @@ if ($con) {
         $con->rollback();
         starfi_tx_set_active($con, false);
 
-        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952, 9953, 9954, 9955, 9956)")->fetch_assoc();
+        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952, 9953, 9954, 9955, 9956, 9957)")->fetch_assoc();
         qa_check("ROLLBACK transaccional verificado (0 filas de prueba persistidas en BD)", intval($chkClean['c']) === 0);
     } catch (Throwable $e) {
         @$con->rollback();

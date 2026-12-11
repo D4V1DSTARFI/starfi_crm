@@ -29,18 +29,19 @@ if ($con) {
         $stmt_sedes->close();
     }
 }
+$nombre_sede_cliente = (!empty($sedes[0]['nombre_sede'])) ? (string)$sedes[0]['nombre_sede'] : ('Sede #' . $id_sede_agente);
 ?>
 <!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Órdenes de Cobro WABA | STARFI CRM</title>
+    <title><?= $es_master ? 'Órdenes de Cobro WABA | STARFI CRM' : 'Mis Facturas y Estado de Cuenta | STARFI CRM' ?></title>
     <link rel="icon" href="../../docs/identidad_visual/logos/isologo.ico" type="image/x-icon">
-    <link href="../../assets/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="../../assets/icons/bootstrap-icons/font/bootstrap-icons.min.css">
+    <link href="../../assets/css/bootstrap.min.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/bootstrap.min.css') ?: 1 ?>" rel="stylesheet">
+    <link rel="stylesheet" href="../../assets/icons/bootstrap-icons/font/bootstrap-icons.min.css?v=<?= @filemtime(__DIR__ . '/../../assets/icons/bootstrap-icons/font/bootstrap-icons.min.css') ?: 1 ?>">
     <link href="../../assets/css/starfi_theme.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/starfi_theme.css') ?: 1 ?>" rel="stylesheet">
-    <link rel="stylesheet" href="../../assets/vendor/fontawesome/css/all.min.css">
+    <link rel="stylesheet" href="../../assets/vendor/fontawesome/css/all.min.css?v=<?= @filemtime(__DIR__ . '/../../assets/vendor/fontawesome/css/all.min.css') ?: 1 ?>">
     <link rel="stylesheet" href="../../css/styles.css?v=<?= @filemtime(__DIR__ . '/../../css/styles.css') ?: 1 ?>">
     <style>
         .waba-ordenes-scroll {
@@ -123,10 +124,136 @@ if ($con) {
             max-height: 320px;
             border-radius: 6px;
         }
+        .waba-semaforo-housing {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: #0f172a;
+            padding: 5px 10px;
+            border-radius: 999px;
+            box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4);
+        }
+        .waba-semaforo-lamp {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            opacity: 0.24;
+            transition: opacity 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+        }
+        .waba-semaforo-lamp.lamp-red { background: #ef4444; }
+        .waba-semaforo-lamp.lamp-amber { background: #f59e0b; }
+        .waba-semaforo-lamp.lamp-green { background: #22c55e; }
+        .waba-semaforo-lamp.is-active {
+            opacity: 1;
+            transform: scale(1.14);
+        }
+        .waba-semaforo-lamp.lamp-red.is-active { box-shadow: 0 0 8px #ef4444; }
+        .waba-semaforo-lamp.lamp-amber.is-active { box-shadow: 0 0 8px #f59e0b; }
+        .waba-semaforo-lamp.lamp-green.is-active { box-shadow: 0 0 8px #22c55e; }
+        .waba-tesoreria-alert-card {
+            background: #fffbeb;
+            border: 1px solid #f59e0b;
+            border-left: 5px solid #dc2626;
+            border-radius: 12px;
+            padding: 14px 16px;
+        }
+        .waba-quick-pill {
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            padding: 5px 13px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #334155;
+            transition: all 0.15s ease;
+        }
+        .waba-quick-pill.active,
+        .waba-quick-pill:hover {
+            background: #0f172a;
+            color: #ffffff;
+            border-color: #0f172a;
+        }
+        .waba-action-stack {
+            display: inline-flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            justify-content: flex-end;
+        }
+        @media (max-width: 767.98px) {
+            .kpi-value {
+                font-size: 1.32rem;
+            }
+            #wabaOrdenesRoot .table-responsive {
+                overflow-x: visible;
+            }
+            table.waba-responsive-table,
+            table.waba-responsive-table thead,
+            table.waba-responsive-table tbody,
+            table.waba-responsive-table th,
+            table.waba-responsive-table td,
+            table.waba-responsive-table tr {
+                display: block;
+                width: 100%;
+            }
+            table.waba-responsive-table thead {
+                display: none;
+            }
+            table.waba-responsive-table tbody tr {
+                background: #ffffff;
+                border: 1px solid #cbd5e1;
+                border-radius: 12px;
+                margin-bottom: 12px;
+                padding: 10px 12px;
+                box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+            }
+            table.waba-responsive-table tbody td {
+                border: 0;
+                border-bottom: 1px dashed #e2e8f0;
+                padding: 7px 4px;
+                display: flex;
+                flex-wrap: wrap;
+                justify-content: space-between;
+                align-items: center;
+                gap: 8px;
+                text-align: right !important;
+                min-width: 0;
+                word-break: break-word;
+            }
+            table.waba-responsive-table tbody td:last-child {
+                border-bottom: 0;
+                padding-top: 10px;
+                justify-content: stretch;
+            }
+            table.waba-responsive-table tbody td[data-label]::before {
+                content: attr(data-label);
+                font-weight: 700;
+                font-size: 0.74rem;
+                text-transform: uppercase;
+                color: #64748b;
+                text-align: left;
+                margin-right: auto;
+            }
+            table.waba-responsive-table tbody td.waba-empty-row-cell {
+                display: block;
+                text-align: center !important;
+                border-bottom: 0;
+            }
+            table.waba-responsive-table tbody td.waba-empty-row-cell::before {
+                display: none;
+            }
+            .waba-action-stack {
+                width: 100%;
+                justify-content: stretch;
+            }
+            .waba-action-stack > .btn {
+                flex: 1 1 calc(50% - 4px);
+                text-align: center;
+            }
+        }
     </style>
 </head>
 <body>
-    <?php renderHeader('Panel de Órdenes WABA'); ?>
+    <?php renderHeader($es_master ? 'Panel de Órdenes WABA' : 'Mis Facturas y Estado de Cuenta'); ?>
     <div class="app-container" id="wabaOrdenesRoot" data-es-master="<?= $es_master ? '1' : '0' ?>" data-id-sede="<?= $id_sede_agente ?>">
         <?php renderSidebar('waba_ordenes'); ?>
 
@@ -136,12 +263,21 @@ if ($con) {
                     <!-- Cabecera y Navegación Directa -->
                     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
                         <div style="min-width: 0;">
-                            <h2 class="mb-0 fw-bold" style="font-size: clamp(1.12rem, 2.2vw, 1.45rem); color: #1e293b;">
-                                <i class="fas fa-file-invoice-dollar text-primary me-2"></i>
-                                <?= $es_master ? 'Panel Administrativo - Órdenes de Cobro WhatsApp' : 'Mis Órdenes de Cobro WhatsApp API' ?>
-                            </h2>
-                            <small class="text-muted">
-                                <?= $es_master ? 'Control de facturación, conciliación de pagos y auditoría financiera por sede.' : 'Consulta de estados de cuenta, desglose de consumo y reporte de pagos.' ?>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <h2 class="mb-0 fw-bold" style="font-size: clamp(1.12rem, 2.2vw, 1.45rem); color: #1e293b;">
+                                    <i class="fas fa-file-invoice-dollar text-primary me-2"></i>
+                                    <?= $es_master ? 'Panel Administrativo - Órdenes de Cobro WhatsApp' : 'Mis Facturas y Estado de Cuenta' ?>
+                                </h2>
+                                <?php if (!$es_master): ?>
+                                    <span class="badge bg-dark text-white px-2.5 py-1.5 rounded-pill" style="font-size: 0.76rem;">
+                                        <i class="fas fa-building me-1 text-warning"></i><?= htmlspecialchars($nombre_sede_cliente, ENT_QUOTES, 'UTF-8') ?>
+                                    </span>
+                                <?php endif; ?>
+                            </div>
+                            <small class="text-muted d-block mt-1">
+                                <?= $es_master
+                                    ? 'Control de facturación, conciliación de pagos y auditoría financiera por sede.'
+                                    : 'Autogestión ejecutiva de facturas WABA, proyección de consumo en curso, reporte de pagos y descarga en 1 clic de recibos verificados.' ?>
                             </small>
                         </div>
                         <div class="d-flex gap-2 flex-wrap align-items-center">
@@ -150,7 +286,8 @@ if ($con) {
                                 <span>BCV: <strong id="lblTasaBcvValor">Cargando...</strong></span>
                             </span>
                             <button type="button" class="btn btn-success fw-semibold shadow-sm" id="btnAbrirPagoConsolidadoHeader">
-                                <i class="fas fa-layer-group me-1"></i> Pago Consolidado / Multi-Factura
+                                <i class="fas <?= $es_master ? 'fa-layer-group' : 'fa-hand-holding-dollar' ?> me-1"></i>
+                                <?= $es_master ? 'Pago Consolidado / Multi-Factura' : 'Reportar Pago / Multi-Factura' ?>
                             </button>
                             <?php if ($es_master): ?>
                             <button type="button" class="btn btn-dark shadow-sm" data-bs-toggle="modal" data-bs-target="#modalConfigCicloMora">
@@ -169,11 +306,100 @@ if ($con) {
                     </div>
 
                     <!-- Alerta Dinámica de Bloqueo Preventivo por Mora (SUSPENDIDA_POR_MORA) -->
-                    <div id="bannerSedesMoraWaba" class="alert alert-danger border-danger shadow-sm mb-4 d-none" role="alert"></div>
+                    <div id="bannerSedesMoraWaba" class="alert alert-danger border-danger shadow-sm mb-3 d-none" role="alert"></div>
 
-                    <!-- Tarjetas KPI Financieras -->
+                    <!-- Alerta Prominente de Observaciones de Tesorería (OT 4/5 Subtarea 3: Pagos OBSERVADO_RECHAZADO por subsanar) -->
+                    <div id="bannerObservacionesTesoreria" class="waba-tesoreria-alert-card shadow-sm mb-4 d-none" role="alert"></div>
+
+                    <?php if (!$es_master): ?>
+                    <!-- ================================================================================= -->
+                    <!-- VISTA EJECUTIVA DEDICADA CLIENTE/SEDE: "MIS FACTURAS Y ESTADO DE CUENTA" (OT 4/5) -->
+                    <!-- 4 KPIs: Saldo Por Pagar, Vencidas/Próx. Vencimiento, Consumo en Curso, Semáforo   -->
+                    <!-- ================================================================================= -->
+                    <div class="row g-3 mb-4" id="panelEstadoCuentaCliente">
+                        <!-- KPI 1: Saldo Total Por Pagar -->
+                        <div class="col-12 col-sm-6 col-xl-3">
+                            <div class="kpi-card p-3 shadow-sm h-100" style="border-left: 4px solid #E85B14;">
+                                <div class="d-flex justify-content-between align-items-start gap-2">
+                                    <div style="min-width: 0;">
+                                        <div class="kpi-label">Saldo Total Por Pagar</div>
+                                        <div class="kpi-value mt-1" id="kpiCliSaldoTotalUsd" style="color: #E85B14;">$0.00</div>
+                                        <div class="small fw-bold text-success mt-1" id="kpiCliSaldoTotalVes">Bs. 0,00 (BCV)</div>
+                                        <small class="text-muted d-block mt-1" id="kpiCliSaldoSub" style="font-size: 0.74rem;">Consultando estado de cuenta...</small>
+                                    </div>
+                                    <div class="kpi-icon flex-shrink-0" style="background: rgba(232, 91, 20, 0.12); color: #E85B14;">
+                                        <i class="fas fa-wallet"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- KPI 2: Facturas Vencidas / Próximo Vencimiento -->
+                        <div class="col-12 col-sm-6 col-xl-3">
+                            <div class="kpi-card p-3 shadow-sm h-100" id="kpiCliVencidasCard" style="border-left: 4px solid #2563eb;">
+                                <div class="d-flex justify-content-between align-items-start gap-2">
+                                    <div style="min-width: 0;">
+                                        <div class="kpi-label">Vencidas / Próx. Vencimiento</div>
+                                        <div class="kpi-value mt-1" id="kpiCliVencidasValor">0 Vencidas</div>
+                                        <div class="small fw-semibold mt-1 text-secondary" id="kpiCliVencidasMonto">Sin mora vencida</div>
+                                        <small class="text-muted d-block mt-1" id="kpiCliProximoVencSub" style="font-size: 0.74rem;">Próximo vencimiento: Al día</small>
+                                    </div>
+                                    <div class="kpi-icon flex-shrink-0" id="kpiCliVencidasIcon" style="background: rgba(37, 99, 235, 0.1); color: #2563eb;">
+                                        <i class="fas fa-calendar-check"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- KPI 3: Consumo Acumulado en Curso (Proyección antes del próximo corte - 0 costo_meta/margen) -->
+                        <div class="col-12 col-sm-6 col-xl-3">
+                            <div class="kpi-card p-3 shadow-sm h-100" style="border-left: 4px solid #0284c7;">
+                                <div class="d-flex justify-content-between align-items-start gap-2">
+                                    <div style="min-width: 0; width: 100%;">
+                                        <div class="kpi-label">Consumo Acumulado en Curso</div>
+                                        <div class="kpi-value mt-1" id="kpiCliConsumoUsd" style="color: #0284c7;">$0.00</div>
+                                        <div class="small fw-semibold text-dark mt-1" id="kpiCliConsumoVes">Proyección BCV: Bs. 0,00</div>
+                                        <small class="text-muted d-block mt-1" id="kpiCliConsumoSub" style="font-size: 0.73rem;">0 msjs en ciclo actual</small>
+                                        <div id="kpiCliUmbralWrap" class="mt-2 d-none">
+                                            <div class="d-flex justify-content-between small text-muted" style="font-size: 0.69rem;">
+                                                <span>Umbral anticipado</span>
+                                                <strong id="kpiCliUmbralPct">0%</strong>
+                                            </div>
+                                            <div class="progress mt-1" style="height: 5px;">
+                                                <div class="progress-bar bg-info" id="kpiCliUmbralBar" role="progressbar" style="width: 0%;"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="kpi-icon flex-shrink-0" style="background: rgba(2, 132, 199, 0.12); color: #0284c7;">
+                                        <i class="fas fa-chart-area"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- KPI 4: Semáforo de Estatus de la Línea WABA -->
+                        <div class="col-12 col-sm-6 col-xl-3">
+                            <div class="kpi-card p-3 shadow-sm h-100" id="kpiCliSemaforoCard" style="border-left: 4px solid #16a34a;">
+                                <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
+                                    <div class="kpi-label mb-0">Estatus de Línea WABA</div>
+                                    <div class="waba-semaforo-housing" id="kpiCliSemaforoHousing" aria-label="Semáforo de Estatus de Línea WABA">
+                                        <span class="waba-semaforo-lamp lamp-red" id="lampWabaRojo"></span>
+                                        <span class="waba-semaforo-lamp lamp-amber" id="lampWabaAmarillo"></span>
+                                        <span class="waba-semaforo-lamp lamp-green is-active" id="lampWabaVerde"></span>
+                                    </div>
+                                </div>
+                                <div class="fw-bold fs-6 text-success" id="kpiCliSemaforoTitulo">LÍNEA OPERATIVA · AL DÍA</div>
+                                <div class="small fw-semibold text-dark mt-1" id="kpiCliSemaforoLineaNum">
+                                    <i class="fab fa-whatsapp text-success me-1"></i>Verificando línea oficial...
+                                </div>
+                                <small class="text-muted d-block mt-1" id="kpiCliSemaforoDesc" style="font-size: 0.73rem;">Envíos API habilitados.</small>
+                            </div>
+                        </div>
+                    </div>
+                    <?php else: ?>
+                    <!-- Tarjetas KPI Financieras Administrativas (MASTER) -->
                     <div class="row g-3 mb-4">
-                        <div class="<?= $es_master ? 'col-md-6 col-xl-3' : 'col-md-4' ?>">
+                        <div class="col-md-6 col-xl-3">
                             <div class="kpi-card p-3 shadow-sm h-100" style="border-left: 4px solid #2563eb;">
                                 <div class="d-flex justify-content-between align-items-center">
                                     <div>
@@ -188,7 +414,7 @@ if ($con) {
                             </div>
                         </div>
 
-                        <div class="<?= $es_master ? 'col-md-6 col-xl-3' : 'col-md-4' ?>">
+                        <div class="col-md-6 col-xl-3">
                             <div class="kpi-card p-3 shadow-sm h-100" style="border-left: 4px solid #16a34a;">
                                 <div class="d-flex justify-content-between align-items-center">
                                     <div>
@@ -203,7 +429,7 @@ if ($con) {
                             </div>
                         </div>
 
-                        <div class="<?= $es_master ? 'col-md-6 col-xl-3' : 'col-md-4' ?>">
+                        <div class="col-md-6 col-xl-3">
                             <div class="kpi-card p-3 shadow-sm h-100" style="border-left: 4px solid #d97706;">
                                 <div class="d-flex justify-content-between align-items-center">
                                     <div>
@@ -218,7 +444,6 @@ if ($con) {
                             </div>
                         </div>
 
-                        <?php if ($es_master): ?>
                         <div class="col-md-6 col-xl-3">
                             <div class="kpi-card p-3 shadow-sm h-100" style="border-left: 4px solid #7c3aed;">
                                 <div class="d-flex justify-content-between align-items-center">
@@ -233,19 +458,22 @@ if ($con) {
                                 </div>
                             </div>
                         </div>
-                        <?php endif; ?>
                     </div>
+                    <?php endif; ?>
 
-                    <!-- Pestañas Principales: Facturas vs Bandeja Dedicada Gestión de Pagos Generados (OT 2/5) -->
-                    <ul class="nav nav-tabs mb-3 border-bottom-0 gap-2" id="tabsWabaOrdenesPagos" role="tablist">
+                    <!-- Pestañas Principales: Mis Facturas / Estado de Cuenta vs Seguimiento / Gestión de Pagos Generados -->
+                    <ul class="nav nav-tabs mb-3 border-bottom-0 gap-2 flex-wrap" id="tabsWabaOrdenesPagos" role="tablist">
                         <li class="nav-item" role="presentation">
                             <button class="nav-link active fw-bold px-3 py-2 rounded-top shadow-sm border" id="tabBtnOrdenesWaba" data-bs-toggle="tab" data-bs-target="#tabPaneOrdenes" type="button" role="tab" aria-selected="true">
-                                <i class="fas fa-file-invoice-dollar text-primary me-1"></i> Órdenes de Cobro (Facturas)
+                                <i class="fas fa-file-invoice-dollar text-primary me-1"></i>
+                                <?= $es_master ? 'Órdenes de Cobro (Facturas)' : 'Mis Facturas y Estado de Cuenta' ?>
+                                <span class="badge rounded-pill bg-warning text-dark ms-1 d-none" id="badgeFacturasPendientesTab">0</span>
                             </button>
                         </li>
                         <li class="nav-item" role="presentation">
                             <button class="nav-link fw-bold px-3 py-2 rounded-top shadow-sm border" id="tabBtnPagosGenerados" data-bs-toggle="tab" data-bs-target="#tabPanePagosGenerados" type="button" role="tab" aria-selected="false">
-                                <i class="fas fa-money-check-dollar text-success me-1"></i> Gestión de Pagos Generados
+                                <i class="fas fa-money-check-dollar text-success me-1"></i>
+                                <?= $es_master ? 'Gestión de Pagos Generados' : 'Seguimiento de Mis Pagos · Gestión de Pagos Generados' ?>
                                 <span class="badge rounded-pill bg-danger ms-1 d-none" id="badgePagosAtencion">0</span>
                             </button>
                         </li>
@@ -273,6 +501,23 @@ if ($con) {
                                     </div>
                                 </div>
                             </div>
+
+                            <?php if (!$es_master): ?>
+                            <!-- Barra Rápida de Autogestión del Cliente (Selección Rápida 1 o N Facturas + Filtros de Estado) -->
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3" id="barraAutogestionCliente">
+                                <div class="d-flex flex-wrap gap-1 align-items-center" id="barraQuickFiltrosCliente">
+                                    <button type="button" class="waba-quick-pill active btn-quick-estado-cli" data-estado="">Todas mis Facturas</button>
+                                    <button type="button" class="waba-quick-pill btn-quick-estado-cli" data-estado="PENDIENTE">Pendientes por Pagar</button>
+                                    <button type="button" class="waba-quick-pill btn-quick-estado-cli" data-estado="EN_REVISION">En Revisión Tesorería</button>
+                                    <button type="button" class="waba-quick-pill btn-quick-estado-cli" data-estado="PAGADO">Pagadas / Verificadas</button>
+                                </div>
+                                <div class="d-flex flex-wrap gap-2">
+                                    <button type="button" class="btn btn-sm btn-outline-primary bg-white fw-semibold" id="btnSeleccionarTodasPendientesCli">
+                                        <i class="fas fa-check-double me-1"></i> Seleccionar Pendientes Visibles
+                                    </button>
+                                </div>
+                            </div>
+                            <?php endif; ?>
 
                             <!-- Barra de Filtros de Órdenes -->
                             <div class="card shadow-sm mb-3 border-0">
@@ -321,7 +566,7 @@ if ($con) {
                             <div class="card shadow-sm border-0">
                                 <div class="card-body">
                                     <div class="table-responsive">
-                                        <table class="table table-hover table-striped align-middle mb-0" id="tablaOrdenes">
+                                        <table class="table table-hover table-striped align-middle mb-0 waba-responsive-table" id="tablaOrdenes">
                                             <thead class="table-dark">
                                                 <tr>
                                                     <th style="width: 34px;" class="text-center">
@@ -453,7 +698,7 @@ if ($con) {
                             <div class="card shadow-sm border-0">
                                 <div class="card-body">
                                     <div class="table-responsive">
-                                        <table class="table table-hover table-striped align-middle mb-0" id="tablaPagosGenerados">
+                                        <table class="table table-hover table-striped align-middle mb-0 waba-responsive-table" id="tablaPagosGenerados">
                                             <thead class="table-dark">
                                                 <tr>
                                                     <th># Pago / Intento</th>
@@ -492,9 +737,9 @@ if ($con) {
     require __DIR__ . '/modals_waba_ordenes.php';
     ?>
 
-    <script src="../../assets/js/jquery-3.7.1.min.js"></script>
-    <script src="../../assets/js/bootstrap.bundle.min.js"></script>
-    <script src="../../assets/js/sweetalert2.all.min.js"></script>
+    <script src="../../assets/js/jquery-3.7.1.min.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/jquery-3.7.1.min.js') ?: 1 ?>"></script>
+    <script src="../../assets/js/bootstrap.bundle.min.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/bootstrap.bundle.min.js') ?: 1 ?>"></script>
+    <script src="../../assets/js/sweetalert2.all.min.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/sweetalert2.all.min.js') ?: 1 ?>"></script>
     <script src="funciones_waba_ordenes.js?v=<?= @filemtime(__DIR__ . '/funciones_waba_ordenes.js') ?: 1 ?>"></script>
 </body>
 </html>
