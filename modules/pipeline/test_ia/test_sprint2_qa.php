@@ -2408,6 +2408,187 @@ if ($con) {
                 $cntOrphanAfter === 0 &&
                 $dupAfterDelete === null
             );
+
+            // =====================================================================
+            // BLOQUE OT DESGLOSADA 3/5: Pausar, Reanudar y Anular Difusión Activa en Caliente
+            // =====================================================================
+            echo "\n[OT 3/5] Verificando pausa, reanudación y anulación en caliente con FOR UPDATE, liberación de cuota diaria, freno en cron/cola y UI SweetAlert2...\n";
+
+            $con->query("INSERT INTO sedes (id, id_empresa, nombre_sede, estado, estado_facturacion_waba) VALUES (9956, 1, 'QA Sede Campañas OT3', 'ACTIVO', 'AL_DIA')");
+            $con->query("INSERT INTO lineas_whatsapp (id_sede, descripcion, numero_telefono, meta_app_id, meta_token, estado, limite_solicitudes) VALUES (9956, 'L OT3', '584140009956', 'app_9956', 'tok_9956', 'ACTIVO', 3)");
+            $con->query("INSERT INTO campanas_cuotas_sede (id_sede, limite_diario_mensajes, cadencia_ms, costo_marketing_usd, costo_utility_usd) VALUES (9956, 3, 1450, 0.0850, 0.0200)");
+
+            $con->query(
+                "INSERT INTO campanas_difusion
+                    (id_sede, id_usuario, `$nameColCamp`, `$tplColCamp`, categoria_meta, costo_unitario_usd, costo_estimado_usd, costo_real_usd, cuota_diaria_programada, total_tandas, hora_programada, piloto_automatico, aprobado_por, fecha_aprobacion, total_destinatarios, pendientes, enviados, estado)
+                 VALUES
+                    (9956, 1, 'QA Difusión Activa OT3', 'starfi_difusion_directa', 'MARKETING', 0.0850, 0.5100, 0.0850, 10, 1, '08:00:00', 1, 1, NOW(), 6, 4, 1, 'APROBADA_EN_PROCESO')"
+            );
+            $idCampOt3 = (int)$con->insert_id;
+
+            // 1 destinatario ya ENVIADO hoy con wamid real ($0.0850), 1 en PROCESANDO sin wamid y 4 en PENDIENTE
+            $con->query("INSERT INTO campanas_difusion_destinatarios (id_campana, id_sede, nombre, telefono, numero_tanda, id_mensaje_meta, estado_envio, costo_usd, fecha_envio) VALUES ($idCampOt3, 9956, 'Dest OT3 Enviado 1', '584149956001', 1, 'wamid.QA_OT3_SENT_01', 'ENVIADO', 0.0850, NOW())");
+            $idDestOt3Sent = (int)$con->insert_id;
+            $con->query("INSERT INTO campanas_difusion_destinatarios (id_campana, id_sede, nombre, telefono, numero_tanda, id_mensaje_meta, estado_envio, costo_usd, fecha_envio) VALUES ($idCampOt3, 9956, 'Dest OT3 Procesando Sin Wamid', '584149956002', 1, NULL, 'PROCESANDO', 0.0000, NOW())");
+            $idDestOt3ProcNoWamid = (int)$con->insert_id;
+            $idsPendOt3 = [];
+            for ($kOt3 = 3; $kOt3 <= 6; $kOt3++) {
+                $telOt3 = '58414995600' . $kOt3;
+                $con->query("INSERT INTO campanas_difusion_destinatarios (id_campana, id_sede, nombre, telefono, numero_tanda, id_mensaje_meta, estado_envio, costo_usd) VALUES ($idCampOt3, 9956, 'Dest OT3 Pend $kOt3', '$telOt3', 1, NULL, 'PENDIENTE', 0.0000)");
+                $idsPendOt3[] = (int)$con->insert_id;
+            }
+
+            // [OT3-01] Bloqueo RBAC Cross-Sede (403) + Pausa con FOR UPDATE revirtiendo PROCESANDO sin wamid a PENDIENTE
+            $pauseCrossSede  = starfi_pause_active_campaign_tx($con, $idCampOt3, 2, false, 9951, 'Intento otra sede');
+            $resumeCrossSede = starfi_resume_paused_campaign_tx($con, $idCampOt3, 2, false, 9951);
+            $cancelCrossSede = starfi_cancel_active_campaign_tx($con, $idCampOt3, 'Motivo desde otra sede', 2, false, 9951);
+
+            $resPauseOt3 = starfi_pause_active_campaign_tx($con, $idCampOt3, 1, true, 9956, 'Pausa operativa de verificación');
+            $rowCampPaused = $con->query("SELECT estado, pendientes, enviados, pausado_por, fecha_pausa FROM campanas_difusion WHERE id = $idCampOt3")->fetch_assoc();
+            $cntPendWhilePaused = intval(($con->query("SELECT COUNT(*) AS c FROM campanas_difusion_destinatarios WHERE id_campana = $idCampOt3 AND estado_envio = 'PENDIENTE'")->fetch_assoc()['c']) ?? 0);
+            $backCampSrcOt3 = (string)file_get_contents($root . '/modules/campanas/back_campanas.php');
+
+            qa_check("[OT3-01] Endpoints pause_active_campaign, resume_paused_campaign y cancel_active_campaign aplican FOR UPDATE, bloquean acceso cross-sede (HTTP 403) y pasan campaña activa a PAUSADA_MANUAL",
+                ($pauseCrossSede['http_code'] ?? 0) === 403 &&
+                ($resumeCrossSede['http_code'] ?? 0) === 403 &&
+                ($cancelCrossSede['http_code'] ?? 0) === 403 &&
+                ($resPauseOt3['status'] ?? '') === 'success' &&
+                ($rowCampPaused['estado'] ?? '') === 'PAUSADA_MANUAL' &&
+                intval($rowCampPaused['pausado_por'] ?? 0) === 1 &&
+                !empty($rowCampPaused['fecha_pausa']) &&
+                intval($resPauseOt3['procesando_revertidos'] ?? 0) === 1 &&
+                $cntPendWhilePaused === 5 &&
+                strpos($backCampSrcOt3, "case 'pause_active_campaign':") !== false &&
+                strpos($backCampSrcOt3, "case 'resume_paused_campaign':") !== false &&
+                strpos($backCampSrcOt3, "case 'cancel_active_campaign':") !== false &&
+                substr_count($backCampSrcOt3, 'SELECT * FROM campanas_difusion WHERE id = ? LIMIT 1 FOR UPDATE') >= 3
+            );
+
+            // [OT3-02] Validación en caliente en dispatch_queue_item y exclusión explícita de PAUSADA_MANUAL / ANULADA en cron_campanas_autopilot.php
+            $hotBlockedPaused = starfi_check_campaign_hot_dispatch_allowed($con, $idCampOt3);
+            $stmtAtomicClaimTest = $con->prepare(
+                "UPDATE campanas_difusion_destinatarios d
+                 INNER JOIN campanas_difusion c ON c.id = d.id_campana
+                 SET d.estado_envio = 'PROCESANDO', d.fecha_envio = NOW()
+                 WHERE d.id = ?
+                   AND d.id_campana = ?
+                   AND d.estado_envio = 'PENDIENTE'
+                   AND (d.id_mensaje_meta IS NULL OR d.id_mensaje_meta = '')
+                   AND c.estado NOT IN ('PAUSADA_MANUAL', 'ANULADA', 'CANCELADA', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA', 'PENDIENTE_APROBACION')"
+            );
+            $firstPendIdOt3 = $idsPendOt3[0];
+            $stmtAtomicClaimTest->bind_param('ii', $firstPendIdOt3, $idCampOt3);
+            $stmtAtomicClaimTest->execute();
+            $claimedRowsWhilePaused = intval($stmtAtomicClaimTest->affected_rows);
+            $stmtAtomicClaimTest->close();
+
+            $cronSrcOt3 = (string)file_get_contents($root . '/cron_campanas_autopilot.php');
+
+            qa_check("[OT3-02] Freno en caliente en dispatch_queue_item y cron_campanas_autopilot.php bloquea reclamo/envío inmediato ante PAUSADA_MANUAL y ANULADA sin sobrescribir el estado al cerrar tanda",
+                ($hotBlockedPaused['allowed'] ?? true) === false &&
+                ($hotBlockedPaused['code'] ?? '') === 'PAUSADA_MANUAL' &&
+                floatval($hotBlockedPaused['costo_usd'] ?? -1) === 0.0 &&
+                $claimedRowsWhilePaused === 0 &&
+                strpos($cronSrcOt3, "'PAUSADA_MANUAL'") !== false &&
+                strpos($cronSrcOt3, "'ANULADA'") !== false &&
+                strpos($cronSrcOt3, 'INNER JOIN campanas_difusion c ON c.id = d.id_campana') !== false &&
+                strpos($backCampSrcOt3, 'INNER JOIN campanas_difusion c ON c.id = d.id_campana') !== false
+            );
+
+            // [OT3-03] En Pausar y Reanudar: conservar intacta la cola PENDIENTE (5 destinatarios) y retomar despacho respetando límite diario (3 - 1 enviado = 2 hoy) y cadencia (1450 ms)
+            $resResumeOt3 = starfi_resume_paused_campaign_tx($con, $idCampOt3, 1, true, 9956);
+            $hotAllowedAfterResume = starfi_check_campaign_hot_dispatch_allowed($con, $idCampOt3);
+            $cntPendAfterResume = intval(($con->query("SELECT COUNT(*) AS c FROM campanas_difusion_destinatarios WHERE id_campana = $idCampOt3 AND estado_envio = 'PENDIENTE'")->fetch_assoc()['c']) ?? 0);
+
+            qa_check("[OT3-03] resume_paused_campaign conserva intactos los 5 PENDIENTE y retoma despacho respetando el límite diario restante de la sede (2 de 3 hoy) y su cadencia (1450 ms)",
+                ($resResumeOt3['status'] ?? '') === 'success' &&
+                ($resResumeOt3['nuevo_estado'] ?? '') === 'APROBADA_EN_PROCESO' &&
+                intval($resResumeOt3['pendientes_totales'] ?? 0) === 5 &&
+                intval($resResumeOt3['limite_diario_sede'] ?? 0) === 3 &&
+                intval($resResumeOt3['enviados_hoy_sede'] ?? 0) === 1 &&
+                intval($resResumeOt3['disponibles_hoy'] ?? 0) === 2 &&
+                intval($resResumeOt3['cadencia_ms'] ?? 0) === 1450 &&
+                is_array($resResumeOt3['cola_envio'] ?? null) &&
+                count($resResumeOt3['cola_envio']) === 2 &&
+                $cntPendAfterResume === 5 &&
+                ($hotAllowedAfterResume['allowed'] ?? false) === true
+            );
+
+            // [OT3-04] En Anular: exigir motivo obligatorio, pasar PENDIENTE/PROCESANDO (sin wamid) a CANCELADO con costo_usd = 0.0000, conservar enviados con wamid y liberar cuota diaria
+            // Simular 1 destinatario en PROCESANDO sin wamid (debe pasar a CANCELADO) y 1 en PROCESANDO que YA obtuvo wamid de Meta (NO debe pasar a CANCELADO)
+            $con->query("UPDATE campanas_difusion_destinatarios SET estado_envio = 'PROCESANDO', costo_usd = 0.0850, fecha_envio = NOW() WHERE id = $firstPendIdOt3");
+            $con->query("INSERT INTO campanas_difusion_destinatarios (id_campana, id_sede, nombre, telefono, numero_tanda, id_mensaje_meta, estado_envio, costo_usd, fecha_envio) VALUES ($idCampOt3, 9956, 'Dest OT3 Con Wamid En Vuelo', '584149956007', 1, 'wamid.QA_OT3_INFLIGHT_WAMID', 'PROCESANDO', 0.0850, NOW())");
+            $idDestOt3ProcWithWamid = (int)$con->insert_id;
+
+            $cancelSinMotivo = starfi_cancel_active_campaign_tx($con, $idCampOt3, '  ', 1, true, 9956);
+            $resCancelOt3    = starfi_cancel_active_campaign_tx($con, $idCampOt3, 'Ajuste urgente de lista de precios diciembre', 1, true, 9956);
+            $hotBlockedCancelled = starfi_check_campaign_hot_dispatch_allowed($con, $idCampOt3);
+            $resumeAfterCancel   = starfi_resume_paused_campaign_tx($con, $idCampOt3, 1, true, 9956);
+
+            $rowCampAnulada = $con->query("SELECT estado, pendientes, enviados, cancelados, costo_real_usd, motivo_anulacion, anulado_por, fecha_anulacion FROM campanas_difusion WHERE id = $idCampOt3")->fetch_assoc();
+            $aggDestAnulada = $con->query(
+                "SELECT
+                    COALESCE(SUM(estado_envio = 'CANCELADO'), 0) AS tot_cancelados,
+                    COALESCE(SUM(CASE WHEN estado_envio = 'CANCELADO' THEN costo_usd ELSE 0 END), 0) AS costo_cancelados,
+                    COALESCE(SUM(estado_envio = 'PENDIENTE'), 0) AS tot_pendientes
+                 FROM campanas_difusion_destinatarios
+                 WHERE id_campana = $idCampOt3"
+            )->fetch_assoc();
+            $rowWithWamidAfter = $con->query("SELECT estado_envio, id_mensaje_meta, costo_usd FROM campanas_difusion_destinatarios WHERE id = $idDestOt3ProcWithWamid")->fetch_assoc();
+            $rowSentAfter      = $con->query("SELECT estado_envio, id_mensaje_meta, costo_usd FROM campanas_difusion_destinatarios WHERE id = $idDestOt3Sent")->fetch_assoc();
+            $quotaSedePostCancel = starfi_compute_sede_and_campaign_daily_quota($con, 9956, 0);
+
+            qa_check("[OT3-04] cancel_active_campaign exige motivo obligatorio (HTTP 400), pasa los 5 PENDIENTE/PROCESANDO sin wamid a CANCELADO ($0.0000 USD), preserva filas con wamid, recalcula costo real ($0.0850) y libera la cuota diaria de la sede (2/3 libres)",
+                ($cancelSinMotivo['status'] ?? '') === 'error' &&
+                ($cancelSinMotivo['code'] ?? '') === 'MOTIVO_OBLIGATORIO' &&
+                intval($cancelSinMotivo['http_code'] ?? 0) === 400 &&
+                ($resCancelOt3['status'] ?? '') === 'success' &&
+                ($rowCampAnulada['estado'] ?? '') === 'ANULADA' &&
+                ($rowCampAnulada['motivo_anulacion'] ?? '') === 'Ajuste urgente de lista de precios diciembre' &&
+                intval($rowCampAnulada['anulado_por'] ?? 0) === 1 &&
+                !empty($rowCampAnulada['fecha_anulacion']) &&
+                intval($rowCampAnulada['pendientes'] ?? -1) === 0 &&
+                intval($rowCampAnulada['cancelados'] ?? 0) === 5 &&
+                intval($rowCampAnulada['enviados'] ?? 0) === 1 &&
+                abs(floatval($rowCampAnulada['costo_real_usd'] ?? 0) - 0.0850) < 0.0001 &&
+                intval($aggDestAnulada['tot_cancelados'] ?? 0) === 5 &&
+                abs(floatval($aggDestAnulada['costo_cancelados'] ?? -1)) < 0.0001 &&
+                intval($aggDestAnulada['tot_pendientes'] ?? -1) === 0 &&
+                ($rowWithWamidAfter['estado_envio'] ?? '') !== 'CANCELADO' &&
+                ($rowSentAfter['estado_envio'] ?? '') === 'ENVIADO' &&
+                intval($quotaSedePostCancel['disponibles_hoy_sede'] ?? 0) === 2 &&
+                ($hotBlockedCancelled['allowed'] ?? true) === false &&
+                ($hotBlockedCancelled['code'] ?? '') === 'CAMPANA_ANULADA' &&
+                ($resumeAfterCancel['status'] ?? '') === 'error' &&
+                ($resumeAfterCancel['code'] ?? '') === 'ESTADO_NO_REANUDABLE'
+            );
+
+            // [OT3-05] Botones en vivo Pausar, Reanudar y Anular con SweetAlert2 + trazabilidad completa en registrar_auditoria()
+            $campJsSrcOt3   = (string)file_get_contents($root . '/modules/campanas/funciones_campanas.js');
+            $campViewSrcOt3 = (string)file_get_contents($root . '/modules/campanas/campanas.php');
+            $campModSrcOt3  = (string)file_get_contents($root . '/modules/campanas/modals_campanas.php');
+
+            $audActionsOt3 = [];
+            $resAudOt3 = $con->query(
+                "SELECT DISTINCT accion FROM auditoria_sistema
+                 WHERE modulo = 'campanas'
+                   AND id_sede = 9956
+                   AND accion IN ('PAUSAR_CAMPANA_ACTIVA', 'REANUDAR_CAMPANA_PAUSADA', 'ANULAR_CAMPANA_ACTIVA')"
+            );
+            while ($resAudOt3 && ($ra3 = $resAudOt3->fetch_assoc())) {
+                $audActionsOt3[$ra3['accion']] = true;
+            }
+
+            qa_check("[OT3-05] UI Campañas integra botones en vivo Pausar, Reanudar y Anular con SweetAlert2 (Swal.fire), badges PAUSADA_MANUAL/ANULADA/CANCELADO, cache-busting @filemtime() y auditoría de las 3 transiciones",
+                strpos($campJsSrcOt3, 'async function pausarCampanaActiva(') !== false &&
+                strpos($campJsSrcOt3, 'async function reanudarCampanaPausada(') !== false &&
+                strpos($campJsSrcOt3, 'async function anularCampanaActiva(') !== false &&
+                strpos($campJsSrcOt3, 'Swal.fire(') !== false &&
+                strpos($campViewSrcOt3, 'btnAnularColaViva') !== false &&
+                strpos($campViewSrcOt3, "@filemtime(__DIR__ . '/funciones_campanas.js')") !== false &&
+                strpos($campModSrcOt3, "filtrarTablaDestinatariosModal('CANCELADO'") !== false &&
+                count($audActionsOt3) === 3
+            );
         } finally {
             if (is_file($tmpFakeMimeFile)) {
                 @unlink($tmpFakeMimeFile);
@@ -2426,7 +2607,7 @@ if ($con) {
         $con->rollback();
         starfi_tx_set_active($con, false);
 
-        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952, 9953, 9954, 9955)")->fetch_assoc();
+        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952, 9953, 9954, 9955, 9956)")->fetch_assoc();
         qa_check("ROLLBACK transaccional verificado (0 filas de prueba persistidas en BD)", intval($chkClean['c']) === 0);
     } catch (Throwable $e) {
         @$con->rollback();

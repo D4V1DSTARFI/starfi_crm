@@ -222,10 +222,32 @@ function ensureCampaignTables(mysqli $con) {
         return;
     }
     MetaTemplateService::ensureTable($con);
-    $lock_file = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'starfi_crm_camp_schema_v6.ok';
+    $dbName = 'starfi_crm';
+    $resDb = @$con->query('SELECT DATABASE() AS db');
+    if ($resDb && ($rwDb = $resDb->fetch_assoc()) && !empty($rwDb['db'])) {
+        $dbName = (string)$rwDb['db'];
+    }
+    $dbHash = substr(md5($dbName), 0, 8);
+    $lock_file = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'starfi_crm_camp_schema_v7_' . $dbHash . '.ok';
     if (@file_exists($lock_file) && (time() - @filemtime($lock_file)) < 86400) {
-        DripRemarketingService::ensureSchema($con);
-        return;
+        $colsFast = [];
+        $rFast = @$con->query('SHOW COLUMNS FROM campanas_difusion');
+        if ($rFast) {
+            while ($cf = $rFast->fetch_assoc()) {
+                $colsFast[$cf['Field']] = true;
+            }
+        }
+        if (
+            isset($colsFast['cancelados']) &&
+            isset($colsFast['pausado_por']) &&
+            isset($colsFast['fecha_pausa']) &&
+            isset($colsFast['motivo_anulacion']) &&
+            isset($colsFast['anulado_por']) &&
+            isset($colsFast['fecha_anulacion'])
+        ) {
+            DripRemarketingService::ensureSchema($con);
+            return;
+        }
     }
 
     @$con->query('CREATE TABLE IF NOT EXISTS campanas_difusion (
@@ -260,17 +282,25 @@ function ensureCampaignTables(mysqli $con) {
         leidos INT NOT NULL DEFAULT 0,
         respondidos INT NOT NULL DEFAULT 0,
         fallidos INT NOT NULL DEFAULT 0,
+        cancelados INT NOT NULL DEFAULT 0,
         estado VARCHAR(40) NOT NULL DEFAULT \'PENDIENTE_APROBACION\',
+        pausado_por INT NULL,
+        fecha_pausa DATETIME NULL,
+        motivo_anulacion TEXT NULL,
+        anulado_por INT NULL,
+        fecha_anulacion DATETIME NULL,
         fecha_creacion DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         fecha_fin DATETIME NULL,
         INDEX idx_sede_id (id_sede, id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
 
     $existing_cols = [];
+    $existing_col_types = [];
     $res_cols = @$con->query('SHOW COLUMNS FROM campanas_difusion');
     if ($res_cols) {
         while ($rc = $res_cols->fetch_assoc()) {
             $existing_cols[$rc['Field']] = true;
+            $existing_col_types[$rc['Field']] = strtolower((string)($rc['Type'] ?? ''));
         }
     }
 
@@ -337,6 +367,27 @@ function ensureCampaignTables(mysqli $con) {
     if (!isset($existing_cols['respondidos'])) {
         @$con->query('ALTER TABLE campanas_difusion ADD COLUMN respondidos INT NOT NULL DEFAULT 0 AFTER leidos');
     }
+    if (!isset($existing_cols['cancelados'])) {
+        @$con->query('ALTER TABLE campanas_difusion ADD COLUMN cancelados INT NOT NULL DEFAULT 0 AFTER fallidos');
+    }
+    if (isset($existing_col_types['estado']) && strpos($existing_col_types['estado'], 'enum(') === 0) {
+        @$con->query('ALTER TABLE campanas_difusion MODIFY COLUMN estado VARCHAR(40) NOT NULL DEFAULT \'PENDIENTE_APROBACION\'');
+    }
+    if (!isset($existing_cols['pausado_por'])) {
+        @$con->query('ALTER TABLE campanas_difusion ADD COLUMN pausado_por INT NULL DEFAULT NULL AFTER estado');
+    }
+    if (!isset($existing_cols['fecha_pausa'])) {
+        @$con->query('ALTER TABLE campanas_difusion ADD COLUMN fecha_pausa DATETIME NULL DEFAULT NULL AFTER pausado_por');
+    }
+    if (!isset($existing_cols['motivo_anulacion'])) {
+        @$con->query('ALTER TABLE campanas_difusion ADD COLUMN motivo_anulacion TEXT NULL DEFAULT NULL AFTER fecha_pausa');
+    }
+    if (!isset($existing_cols['anulado_por'])) {
+        @$con->query('ALTER TABLE campanas_difusion ADD COLUMN anulado_por INT NULL DEFAULT NULL AFTER motivo_anulacion');
+    }
+    if (!isset($existing_cols['fecha_anulacion'])) {
+        @$con->query('ALTER TABLE campanas_difusion ADD COLUMN fecha_anulacion DATETIME NULL DEFAULT NULL AFTER anulado_por');
+    }
 
     @$con->query('CREATE TABLE IF NOT EXISTS campanas_difusion_destinatarios (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -367,11 +418,16 @@ function ensureCampaignTables(mysqli $con) {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
 
     $existing_dest_cols = [];
+    $existing_dest_types = [];
     $res_dcols = @$con->query('SHOW COLUMNS FROM campanas_difusion_destinatarios');
     if ($res_dcols) {
         while ($rdc = $res_dcols->fetch_assoc()) {
             $existing_dest_cols[$rdc['Field']] = true;
+            $existing_dest_types[$rdc['Field']] = strtolower((string)($rdc['Type'] ?? ''));
         }
+    }
+    if (isset($existing_dest_types['estado_envio']) && strpos($existing_dest_types['estado_envio'], 'enum(') === 0) {
+        @$con->query('ALTER TABLE campanas_difusion_destinatarios MODIFY COLUMN estado_envio VARCHAR(30) NOT NULL DEFAULT \'PENDIENTE\'');
     }
     if (!isset($existing_dest_cols['numero_tanda'])) {
         @$con->query('ALTER TABLE campanas_difusion_destinatarios ADD COLUMN numero_tanda INT NOT NULL DEFAULT 1 AFTER telefono');
@@ -525,6 +581,19 @@ if (!function_exists('starfi_check_marketing_antifatigue_24h')) {
     }
 }
 
+if (!function_exists('starfi_has_cancelados_col')) {
+    function starfi_has_cancelados_col(mysqli $con): bool {
+        static $cache = [];
+        $cid = spl_object_id($con);
+        if (isset($cache[$cid])) {
+            return $cache[$cid];
+        }
+        $r = @$con->query('SHOW COLUMNS FROM `campanas_difusion` LIKE \'cancelados\'');
+        $cache[$cid] = ($r && $r->num_rows > 0);
+        return $cache[$cid];
+    }
+}
+
 /**
  * Actualización rápida de contadores de campaña en 1 sola pasada agregada (100% mysqli_prepare).
  */
@@ -533,6 +602,8 @@ function actualizarContadoresRapidosCampana(mysqli $con, $id_campana) {
     if ($id_campana <= 0) {
         return;
     }
+    $hasCancelCol = starfi_has_cancelados_col($con);
+    $setCancelSql = $hasCancelCol ? ",\n             c.cancelados = agg.canc" : '';
     $stmt = $con->prepare(
         'UPDATE campanas_difusion c
          INNER JOIN (
@@ -540,6 +611,7 @@ function actualizarContadoresRapidosCampana(mysqli $con, $id_campana) {
                     COALESCE(SUM(estado_envio = \'PENDIENTE\'), 0) AS pend,
                     COALESCE(SUM(estado_envio IN (\'ENVIADO\',\'ENTREGADO\',\'LEIDO\',\'RESPONDIDO\')), 0) AS env,
                     COALESCE(SUM(estado_envio = \'FALLIDO\'), 0) AS fall,
+                    COALESCE(SUM(estado_envio = \'CANCELADO\'), 0) AS canc,
                     IFNULL(SUM(CASE WHEN estado_envio IN (\'ENVIADO\',\'ENTREGADO\',\'LEIDO\',\'RESPONDIDO\') THEN costo_usd ELSE 0 END), 0) AS costo_real
              FROM campanas_difusion_destinatarios
              WHERE id_campana = ?
@@ -547,7 +619,7 @@ function actualizarContadoresRapidosCampana(mysqli $con, $id_campana) {
          ) agg ON agg.id_campana = c.id
          SET c.pendientes = agg.pend,
              c.enviados = agg.env,
-             c.fallidos = agg.fall,
+             c.fallidos = agg.fall' . $setCancelSql . ',
              c.costo_real_usd = agg.costo_real
          WHERE c.id = ?'
     );
@@ -648,6 +720,8 @@ function recalcularMetricasCampana(mysqli $con, $id_campana) {
     }
 
     // 3. Recalcular embudo consolidado en campanas_difusion
+    $hasCancelCol = starfi_has_cancelados_col($con);
+    $setCancelSql = $hasCancelCol ? ",\n             c.cancelados = agg.canc" : '';
     $stmt3 = $con->prepare(
         'UPDATE campanas_difusion c
          INNER JOIN (
@@ -659,6 +733,7 @@ function recalcularMetricasCampana(mysqli $con, $id_campana) {
                     COALESCE(SUM(fecha_lectura IS NOT NULL OR estado_envio IN (\'LEIDO\',\'RESPONDIDO\')), 0) AS lei,
                     COALESCE(SUM(respondido = 1), 0) AS resp,
                     COALESCE(SUM(estado_envio = \'FALLIDO\'), 0) AS fall,
+                    COALESCE(SUM(estado_envio = \'CANCELADO\'), 0) AS canc,
                     IFNULL(SUM(CASE WHEN estado_envio IN (\'ENVIADO\',\'ENTREGADO\',\'LEIDO\',\'RESPONDIDO\') THEN costo_usd ELSE 0 END), 0) AS costo_real
              FROM campanas_difusion_destinatarios
              WHERE id_campana = ?
@@ -670,7 +745,7 @@ function recalcularMetricasCampana(mysqli $con, $id_campana) {
              c.entregados = agg.ent,
              c.leidos = agg.lei,
              c.respondidos = agg.resp,
-             c.fallidos = agg.fall,
+             c.fallidos = agg.fall' . $setCancelSql . ',
              c.costo_real_usd = agg.costo_real
          WHERE c.id = ?'
     );
@@ -828,6 +903,887 @@ function obtenerCampanaPorId(mysqli $con, int $id_campana): ?array {
         $stmt->close();
     }
     return $row;
+}
+
+/**
+ * Calcula en tiempo real el límite diario, la cadencia configurada de la sede y el cupo disponible hoy
+ * tanto a nivel de sucursal como de campaña (contabilizando únicamente mensajes realmente enviados:
+ * ENVIADO, ENTREGADO, LEIDO, RESPONDIDO; los destinatarios CANCELADO o FALLIDO liberan el cupo diario).
+ */
+function starfi_compute_sede_and_campaign_daily_quota(mysqli $con, int $id_sede, int $id_campana = 0, int $cuota_campana_raw = 0): array {
+    $limite_diario_sede = 250;
+    $cadencia_ms = 1000;
+    $has_explicit_quota = false;
+
+    $stmtQ = $con->prepare('SELECT limite_diario_mensajes, cadencia_ms FROM campanas_cuotas_sede WHERE id_sede = ? LIMIT 1');
+    if ($stmtQ) {
+        $stmtQ->bind_param('i', $id_sede);
+        if (@$stmtQ->execute()) {
+            $resQ = $stmtQ->get_result();
+            if ($resQ && ($rq = $resQ->fetch_assoc())) {
+                $limite_diario_sede = max(1, intval($rq['limite_diario_mensajes']));
+                $cadencia_ms = max(250, intval($rq['cadencia_ms']));
+                $has_explicit_quota = true;
+            }
+        }
+        $stmtQ->close();
+    }
+
+    if (!$has_explicit_quota && $id_sede > 0) {
+        $stmtL = $con->prepare('SELECT limite_solicitudes FROM lineas_whatsapp WHERE id_sede = ? AND estado = \'ACTIVO\' LIMIT 1');
+        if ($stmtL) {
+            $stmtL->bind_param('i', $id_sede);
+            if (@$stmtL->execute()) {
+                $resL = $stmtL->get_result();
+                if ($resL && ($rl = $resL->fetch_assoc()) && intval($rl['limite_solicitudes'] ?? 0) > 0) {
+                    $limite_diario_sede = max(1, intval($rl['limite_solicitudes']));
+                }
+            }
+            $stmtL->close();
+        }
+    }
+
+    $cuota_campana = $cuota_campana_raw > 0 ? $cuota_campana_raw : $limite_diario_sede;
+    $tope_efectivo = min($limite_diario_sede, $cuota_campana);
+
+    $enviados_hoy_sede = 0;
+    if ($id_sede > 0) {
+        $stmtHs = $con->prepare(
+            'SELECT COUNT(*) AS c
+             FROM campanas_difusion_destinatarios d
+             LEFT JOIN campanas_difusion c ON c.id = d.id_campana
+             WHERE (d.id_sede = ? OR (d.id_sede = 0 AND c.id_sede = ?))
+               AND d.estado_envio IN (\'ENVIADO\',\'ENTREGADO\',\'LEIDO\',\'RESPONDIDO\')
+               AND DATE(d.fecha_envio) = CURDATE()'
+        );
+        if ($stmtHs) {
+            $stmtHs->bind_param('ii', $id_sede, $id_sede);
+            if (@$stmtHs->execute()) {
+                $rHs = $stmtHs->get_result();
+                if ($rHs && ($rh = $rHs->fetch_assoc())) {
+                    $enviados_hoy_sede = intval($rh['c']);
+                }
+            }
+            $stmtHs->close();
+        }
+    }
+
+    $enviados_hoy_camp = 0;
+    if ($id_campana > 0) {
+        $stmtHc = $con->prepare(
+            'SELECT COUNT(*) AS c
+             FROM campanas_difusion_destinatarios
+             WHERE id_campana = ?
+               AND estado_envio IN (\'ENVIADO\',\'ENTREGADO\',\'LEIDO\',\'RESPONDIDO\')
+               AND DATE(fecha_envio) = CURDATE()'
+        );
+        if ($stmtHc) {
+            $stmtHc->bind_param('i', $id_campana);
+            if (@$stmtHc->execute()) {
+                $rHc = $stmtHc->get_result();
+                if ($rHc && ($rhc = $rHc->fetch_assoc())) {
+                    $enviados_hoy_camp = intval($rhc['c']);
+                }
+            }
+            $stmtHc->close();
+        }
+    }
+
+    $disponibles_hoy_sede = max(0, $limite_diario_sede - $enviados_hoy_sede);
+    $disponibles_hoy_camp = max(0, $tope_efectivo - $enviados_hoy_camp);
+    $disponibles_hoy = ($id_campana > 0) ? min($disponibles_hoy_sede, $disponibles_hoy_camp) : $disponibles_hoy_sede;
+
+    return [
+        'limite_diario_sede'   => $limite_diario_sede,
+        'cadencia_ms'          => $cadencia_ms,
+        'cuota_campana'        => $cuota_campana,
+        'tope_efectivo'        => $tope_efectivo,
+        'enviados_hoy_sede'    => $enviados_hoy_sede,
+        'enviados_hoy_camp'    => $enviados_hoy_camp,
+        'disponibles_hoy_sede' => $disponibles_hoy_sede,
+        'disponibles_hoy_camp' => $disponibles_hoy_camp,
+        'disponibles_hoy'      => $disponibles_hoy,
+    ];
+}
+
+/**
+ * Validación en caliente del estado de una campaña justo antes de cada despacho individual
+ * (tanto en dispatch_queue_item como en cron_campanas_autopilot.php).
+ */
+function starfi_check_campaign_hot_dispatch_allowed(mysqli $con, int $id_campana): array {
+    if ($id_campana <= 0) {
+        return [
+            'allowed'   => false,
+            'status'    => 'error',
+            'code'      => 'CAMPANA_INVALIDA',
+            'costo_usd' => 0.0000,
+            'message'   => 'ID de campaña inválido.',
+        ];
+    }
+
+    $row = null;
+    $stmt = $con->prepare('SELECT id, id_sede, estado, aprobado_por, motivo_anulacion FROM campanas_difusion WHERE id = ? LIMIT 1');
+    if ($stmt) {
+        $stmt->bind_param('i', $id_campana);
+        if (@$stmt->execute()) {
+            $res = $stmt->get_result();
+            if ($res && $res->num_rows > 0) {
+                $row = $res->fetch_assoc();
+            }
+        }
+        $stmt->close();
+    }
+
+    if (!$row) {
+        return [
+            'allowed'   => false,
+            'status'    => 'error',
+            'code'      => 'CAMPANA_NO_ENCONTRADA',
+            'costo_usd' => 0.0000,
+            'message'   => 'No se encontró la campaña solicitada.',
+        ];
+    }
+
+    $est = strtoupper(trim((string)($row['estado'] ?? '')));
+
+    if ($est === 'PAUSADA_MANUAL') {
+        return [
+            'allowed'         => false,
+            'status'          => 'paused_manual',
+            'code'            => 'PAUSADA_MANUAL',
+            'paused_campaign' => true,
+            'costo_usd'       => 0.0000,
+            'estado'          => $est,
+            'message'         => 'Envío detenido en caliente: la campaña fue pausada manualmente (PAUSADA_MANUAL). La cola PENDIENTE permanece intacta.',
+        ];
+    }
+
+    if ($est === 'ANULADA' || $est === 'CANCELADA') {
+        $motTxt = trim((string)($row['motivo_anulacion'] ?? ''));
+        return [
+            'allowed'            => false,
+            'status'             => 'cancelled',
+            'code'               => 'CAMPANA_ANULADA',
+            'cancelled_campaign' => true,
+            'costo_usd'          => 0.0000,
+            'estado'             => $est,
+            'message'            => 'Envío detenido en caliente: la campaña fue anulada (' . $est . ')' . ($motTxt !== '' ? ' — Motivo: ' . $motTxt : '') . '.',
+        ];
+    }
+
+    if ($est === 'PAUSADA_FALLO_PAGO') {
+        return [
+            'allowed'         => false,
+            'status'          => 'payment_failed',
+            'code'            => 'META_PAYMENT_ISSUE_131042',
+            'paused_campaign' => true,
+            'costo_usd'       => 0.0000,
+            'estado'          => $est,
+            'message'         => 'Campaña pausada automáticamente por fallo de pago en Meta Cloud API (PAUSADA_FALLO_PAGO). Regularice el método de pago en Meta Business Suite y pulse Reanudar.',
+        ];
+    }
+
+    if ($est === 'SUSPENDIDA_POR_MORA') {
+        return [
+            'allowed'   => false,
+            'status'    => 'mora_blocked',
+            'code'      => 'SUSPENDIDA_POR_MORA',
+            'costo_usd' => 0.0000,
+            'estado'    => $est,
+            'message'   => 'Campaña retenida preventivamente por mora vencida en la sede (SUSPENDIDA_POR_MORA).',
+        ];
+    }
+
+    if ($est === 'PENDIENTE_APROBACION' || empty($row['aprobado_por'])) {
+        return [
+            'allowed'   => false,
+            'status'    => 'error',
+            'code'      => 'PENDIENTE_APROBACION',
+            'costo_usd' => 0.0000,
+            'estado'    => $est,
+            'message'   => 'Esta campaña aún se encuentra PENDIENTE DE APROBACIÓN. Debe ser aprobada antes de iniciar el envío.',
+        ];
+    }
+
+    if ($est === 'COMPLETADA') {
+        return [
+            'allowed'   => false,
+            'status'    => 'already_completed',
+            'code'      => 'CAMPANA_COMPLETADA',
+            'costo_usd' => 0.0000,
+            'estado'    => $est,
+            'message'   => 'Esta campaña ya finalizó su despacho (COMPLETADA).',
+        ];
+    }
+
+    return [
+        'allowed' => true,
+        'estado'  => $est,
+        'id_sede' => intval($row['id_sede']),
+    ];
+}
+
+/**
+ * [OT Desglosada 3/5] Pausa en caliente una campaña de difusión activa bajo bloqueo pesimista FOR UPDATE:
+ * - Cambia estado a PAUSADA_MANUAL.
+ * - Revierte cualquier fila en PROCESANDO sin wamid de vuelta a PENDIENTE (costo_usd = 0.0000).
+ * - Conserva intacta toda la cola PENDIENTE para reanudar posteriormente.
+ * - Registra auditoría completa en registrar_auditoria().
+ */
+function starfi_pause_active_campaign_tx(
+    mysqli $con,
+    int $id_campana,
+    int $id_usuario,
+    bool $es_global,
+    int $id_sede_usuario,
+    string $motivo_opcional = ''
+): array {
+    if ($id_campana <= 0) {
+        return ['status' => 'error', 'http_code' => 400, 'code' => 'ID_INVALIDO', 'message' => 'ID de campaña inválido.'];
+    }
+
+    $ownTx = !(function_exists('starfi_tx_is_active') && starfi_tx_is_active($con));
+    if ($ownTx) {
+        $con->begin_transaction();
+        starfi_tx_set_active($con, true);
+    } else {
+        @$con->query('SAVEPOINT sp_ot3_pause_camp');
+    }
+
+    $rollbackFn = static function () use ($con, $ownTx): void {
+        if ($ownTx) {
+            @$con->rollback();
+            starfi_tx_set_active($con, false);
+        } else {
+            @$con->query('ROLLBACK TO SAVEPOINT sp_ot3_pause_camp');
+        }
+    };
+    $commitFn = static function () use ($con, $ownTx): void {
+        if ($ownTx) {
+            $con->commit();
+            starfi_tx_set_active($con, false);
+        } else {
+            @$con->query('RELEASE SAVEPOINT sp_ot3_pause_camp');
+        }
+    };
+
+    try {
+        $camp = null;
+        $stmtLock = $con->prepare('SELECT * FROM campanas_difusion WHERE id = ? LIMIT 1 FOR UPDATE');
+        if (!$stmtLock) {
+            $rollbackFn();
+            return ['status' => 'error', 'http_code' => 500, 'code' => 'DB_ERROR', 'message' => 'No fue posible bloquear la campaña para pausa segura.'];
+        }
+        $stmtLock->bind_param('i', $id_campana);
+        if (@$stmtLock->execute()) {
+            $resLk = $stmtLock->get_result();
+            $camp = ($resLk && $resLk->num_rows > 0) ? $resLk->fetch_assoc() : null;
+        }
+        $stmtLock->close();
+
+        if (!$camp) {
+            $rollbackFn();
+            return ['status' => 'error', 'http_code' => 404, 'code' => 'CAMPANA_NO_ENCONTRADA', 'message' => 'Campaña no encontrada.'];
+        }
+
+        $id_sede = intval($camp['id_sede']);
+        if (!$es_global && ($id_sede_usuario <= 0 || $id_sede !== $id_sede_usuario)) {
+            $rollbackFn();
+            return ['status' => 'error', 'http_code' => 403, 'code' => 'FORBIDDEN_SEDE', 'message' => 'Acceso denegado: no puede pausar campañas de otra sede.'];
+        }
+
+        $estActual = strtoupper(trim((string)($camp['estado'] ?? '')));
+        if (in_array($estActual, ['PENDIENTE_APROBACION', 'COMPLETADA', 'ANULADA', 'CANCELADA'], true)) {
+            $rollbackFn();
+            return [
+                'status'    => 'error',
+                'http_code' => 409,
+                'code'      => 'ESTADO_NO_PAUSABLE',
+                'message'   => "No es posible pausar una campaña en estado {$estActual}.",
+            ];
+        }
+
+        // Revertir destinatarios en PROCESANDO que aún no tengan wamid de vuelta a PENDIENTE (costo $0.0000)
+        $revertidos = 0;
+        $stmtRev = $con->prepare(
+            'UPDATE campanas_difusion_destinatarios
+             SET estado_envio = \'PENDIENTE\',
+                 costo_usd = 0.0000,
+                 fecha_envio = NULL
+             WHERE id_campana = ?
+               AND estado_envio = \'PROCESANDO\'
+               AND (id_mensaje_meta IS NULL OR id_mensaje_meta = \'\')'
+        );
+        if ($stmtRev) {
+            $stmtRev->bind_param('i', $id_campana);
+            if (@$stmtRev->execute()) {
+                $revertidos = max(0, intval($stmtRev->affected_rows));
+            }
+            $stmtRev->close();
+        }
+
+        $colsCampPause = [];
+        $rColsP = @$con->query('SHOW COLUMNS FROM campanas_difusion');
+        if ($rColsP) {
+            while ($cp = $rColsP->fetch_assoc()) {
+                $colsCampPause[$cp['Field']] = true;
+            }
+        }
+
+        if (isset($colsCampPause['pausado_por']) && isset($colsCampPause['fecha_pausa'])) {
+            $stmtUpd = $con->prepare('UPDATE campanas_difusion SET estado = \'PAUSADA_MANUAL\', pausado_por = ?, fecha_pausa = NOW() WHERE id = ?');
+            if ($stmtUpd) {
+                $stmtUpd->bind_param('ii', $id_usuario, $id_campana);
+                @$stmtUpd->execute();
+                $stmtUpd->close();
+            }
+        } else {
+            $stmtUpd = $con->prepare('UPDATE campanas_difusion SET estado = \'PAUSADA_MANUAL\' WHERE id = ?');
+            if ($stmtUpd) {
+                $stmtUpd->bind_param('i', $id_campana);
+                @$stmtUpd->execute();
+                $stmtUpd->close();
+            }
+        }
+
+        recalcularMetricasCampana($con, $id_campana);
+        $campDespues = obtenerCampanaPorId($con, $id_campana) ?? array_merge($camp, ['estado' => 'PAUSADA_MANUAL']);
+        $pendConservados = intval($campDespues['pendientes'] ?? 0);
+        $envActuales     = intval($campDespues['enviados'] ?? 0);
+        $quotaInfo       = starfi_compute_sede_and_campaign_daily_quota($con, $id_sede, $id_campana, intval($camp['cuota_diaria_programada'] ?? 250));
+
+        $notaClean = trim(preg_replace('/\s+/', ' ', $motivo_opcional));
+        registrar_auditoria(
+            'campanas',
+            'PAUSAR_CAMPANA_ACTIVA',
+            "Pausa manual en caliente de campaña #{$id_campana} ({$camp['nombre_campana']}). Pendientes conservados: {$pendConservados}, enviados previos: {$envActuales}" . ($notaClean !== '' ? " — Nota: {$notaClean}" : ''),
+            [
+                'id_campana' => $id_campana,
+                'estado'     => $estActual,
+                'pendientes' => intval($camp['pendientes'] ?? 0),
+                'enviados'   => intval($camp['enviados'] ?? 0),
+            ],
+            [
+                'id_campana'            => $id_campana,
+                'estado'                => 'PAUSADA_MANUAL',
+                'pendientes'            => $pendConservados,
+                'enviados'              => $envActuales,
+                'procesando_revertidos' => $revertidos,
+                'nota_operador'         => $notaClean !== '' ? $notaClean : null,
+            ],
+            $con,
+            $id_usuario,
+            $id_sede
+        );
+
+        $commitFn();
+
+        return [
+            'status'                => 'success',
+            'id_campana'            => $id_campana,
+            'nombre_campana'        => (string)($camp['nombre_campana'] ?? ''),
+            'estado_anterior'       => $estActual,
+            'nuevo_estado'          => 'PAUSADA_MANUAL',
+            'pendientes'            => $pendConservados,
+            'enviados'              => $envActuales,
+            'procesando_revertidos' => $revertidos,
+            'disponibles_hoy_sede'  => $quotaInfo['disponibles_hoy_sede'],
+            'message'               => "Campaña \"{$camp['nombre_campana']}\" pausada en caliente (PAUSADA_MANUAL). Se conservaron intactos {$pendConservados} destinatario(s) PENDIENTE.",
+        ];
+    } catch (Throwable $e) {
+        $rollbackFn();
+        starfi_log_exception('campanas', 'Excepción en starfi_pause_active_campaign_tx', [
+            'id_campana' => $id_campana,
+            'error'      => $e->getMessage(),
+        ]);
+        return ['status' => 'error', 'http_code' => 500, 'code' => 'PAUSE_EXCEPTION', 'message' => 'Error interno al pausar la campaña.'];
+    }
+}
+
+/**
+ * [OT Desglosada 3/5] Reanuda una campaña pausada (PAUSADA_MANUAL, PAUSADA_CUOTA_DIARIA o PAUSADA_FALLO_PAGO)
+ * bajo bloqueo pesimista FOR UPDATE, conservando intacta la cola PENDIENTE y calculando el lote exacto
+ * según el límite diario disponible y la cadencia de la sede.
+ */
+function starfi_resume_paused_campaign_tx(
+    mysqli $con,
+    int $id_campana,
+    int $id_usuario,
+    bool $es_global,
+    int $id_sede_usuario
+): array {
+    if ($id_campana <= 0) {
+        return ['status' => 'error', 'http_code' => 400, 'code' => 'ID_INVALIDO', 'message' => 'ID de campaña inválido.'];
+    }
+
+    $ownTx = !(function_exists('starfi_tx_is_active') && starfi_tx_is_active($con));
+    if ($ownTx) {
+        $con->begin_transaction();
+        starfi_tx_set_active($con, true);
+    } else {
+        @$con->query('SAVEPOINT sp_ot3_resume_camp');
+    }
+
+    $rollbackFn = static function () use ($con, $ownTx): void {
+        if ($ownTx) {
+            @$con->rollback();
+            starfi_tx_set_active($con, false);
+        } else {
+            @$con->query('ROLLBACK TO SAVEPOINT sp_ot3_resume_camp');
+        }
+    };
+    $commitFn = static function () use ($con, $ownTx): void {
+        if ($ownTx) {
+            $con->commit();
+            starfi_tx_set_active($con, false);
+        } else {
+            @$con->query('RELEASE SAVEPOINT sp_ot3_resume_camp');
+        }
+    };
+
+    try {
+        $camp = null;
+        $stmtLock = $con->prepare('SELECT * FROM campanas_difusion WHERE id = ? LIMIT 1 FOR UPDATE');
+        if (!$stmtLock) {
+            $rollbackFn();
+            return ['status' => 'error', 'http_code' => 500, 'code' => 'DB_ERROR', 'message' => 'No fue posible bloquear la campaña para reanudar.'];
+        }
+        $stmtLock->bind_param('i', $id_campana);
+        if (@$stmtLock->execute()) {
+            $resLk = $stmtLock->get_result();
+            $camp = ($resLk && $resLk->num_rows > 0) ? $resLk->fetch_assoc() : null;
+        }
+        $stmtLock->close();
+
+        if (!$camp) {
+            $rollbackFn();
+            return ['status' => 'error', 'http_code' => 404, 'code' => 'CAMPANA_NO_ENCONTRADA', 'message' => 'Campaña no encontrada.'];
+        }
+
+        $id_sede = intval($camp['id_sede']);
+        if (!$es_global && ($id_sede_usuario <= 0 || $id_sede !== $id_sede_usuario)) {
+            $rollbackFn();
+            return ['status' => 'error', 'http_code' => 403, 'code' => 'FORBIDDEN_SEDE', 'message' => 'Acceso denegado: no puede reanudar campañas de otra sede.'];
+        }
+
+        $estActual = strtoupper(trim((string)($camp['estado'] ?? '')));
+        if (in_array($estActual, ['ANULADA', 'CANCELADA', 'COMPLETADA', 'PENDIENTE_APROBACION'], true)) {
+            $rollbackFn();
+            return [
+                'status'    => 'error',
+                'http_code' => 409,
+                'code'      => 'ESTADO_NO_REANUDABLE',
+                'message'   => "No es posible reanudar una campaña en estado {$estActual}.",
+            ];
+        }
+
+        $guardMora = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $id_sede);
+        if (!$guardMora['allowed']) {
+            $rollbackFn();
+            return [
+                'status'            => 'error',
+                'http_code'         => 402,
+                'code'              => 'SUSPENDIDA_POR_MORA',
+                'message'           => $guardMora['message'],
+                'deuda_vencida_usd' => $guardMora['deuda_vencida_usd'],
+                'ordenes_vencidas'  => $guardMora['ordenes_vencidas'],
+            ];
+        }
+
+        // Liberar cualquier PROCESANDO huérfano sin wamid de vuelta a PENDIENTE
+        $stmtUnstick = $con->prepare(
+            'UPDATE campanas_difusion_destinatarios
+             SET estado_envio = \'PENDIENTE\',
+                 costo_usd = 0.0000,
+                 fecha_envio = NULL
+             WHERE id_campana = ?
+               AND estado_envio = \'PROCESANDO\'
+               AND (id_mensaje_meta IS NULL OR id_mensaje_meta = \'\')'
+        );
+        if ($stmtUnstick) {
+            $stmtUnstick->bind_param('i', $id_campana);
+            @$stmtUnstick->execute();
+            $stmtUnstick->close();
+        }
+
+        recalcularMetricasCampana($con, $id_campana);
+        $campRefrescada = obtenerCampanaPorId($con, $id_campana) ?? $camp;
+        $pendientesTotales = intval($campRefrescada['pendientes'] ?? 0);
+
+        if ($pendientesTotales <= 0) {
+            $stmtComp = $con->prepare('UPDATE campanas_difusion SET estado = \'COMPLETADA\', fecha_fin = COALESCE(fecha_fin, NOW()) WHERE id = ?');
+            if ($stmtComp) {
+                $stmtComp->bind_param('i', $id_campana);
+                @$stmtComp->execute();
+                $stmtComp->close();
+            }
+            $commitFn();
+            return [
+                'status'    => 'error',
+                'http_code' => 409,
+                'code'      => 'SIN_PENDIENTES',
+                'message'   => 'Esta campaña ya no posee destinatarios en estado PENDIENTE.',
+            ];
+        }
+
+        // Verificar tope de presupuesto si fue configurado
+        $presMax = floatval($campRefrescada['presupuesto_max_usd'] ?? 0);
+        $costoUnit = floatval($campRefrescada['costo_unitario_usd'] ?? 0);
+        $costoReal = floatval($campRefrescada['costo_real_usd'] ?? 0);
+        if ($presMax > 0 && ($costoReal + $costoUnit) > ($presMax + 0.0001)) {
+            $rollbackFn();
+            return [
+                'status'    => 'error',
+                'http_code' => 409,
+                'code'      => 'TOPE_PRESUPUESTO',
+                'message'   => 'La campaña alcanzó su presupuesto máximo asignado ($' . number_format($presMax, 2) . ' USD). Amplíe el presupuesto antes de reanudar.',
+            ];
+        }
+
+        $quotaInfo = starfi_compute_sede_and_campaign_daily_quota(
+            $con,
+            $id_sede,
+            $id_campana,
+            intval($campRefrescada['cuota_diaria_programada'] ?? 0)
+        );
+        $disponibles_hoy = intval($quotaInfo['disponibles_hoy']);
+        $cadencia_ms     = intval($quotaInfo['cadencia_ms']);
+        $piloto          = intval($campRefrescada['piloto_automatico'] ?? 1) === 1;
+
+        $nuevo_estado = ($disponibles_hoy > 0)
+            ? 'APROBADA_EN_PROCESO'
+            : ($piloto ? 'PILOTO_AUTOMATICO' : 'EN_COLA_DIARIA');
+
+        if (empty($campRefrescada['aprobado_por'])) {
+            $stmtUpd = $con->prepare('UPDATE campanas_difusion SET estado = ?, aprobado_por = ?, fecha_aprobacion = COALESCE(fecha_aprobacion, NOW()) WHERE id = ?');
+            if ($stmtUpd) {
+                $stmtUpd->bind_param('sii', $nuevo_estado, $id_usuario, $id_campana);
+                @$stmtUpd->execute();
+                $stmtUpd->close();
+            }
+        } else {
+            $stmtUpd = $con->prepare('UPDATE campanas_difusion SET estado = ? WHERE id = ?');
+            if ($stmtUpd) {
+                $stmtUpd->bind_param('si', $nuevo_estado, $id_campana);
+                @$stmtUpd->execute();
+                $stmtUpd->close();
+            }
+        }
+
+        $cola = [];
+        if ($disponibles_hoy > 0) {
+            $stmtPend = $con->prepare(
+                'SELECT id AS id_destinatario, id_cliente, nombre, telefono, numero_tanda, fecha_programada
+                 FROM campanas_difusion_destinatarios
+                 WHERE id_campana = ? AND estado_envio = \'PENDIENTE\'
+                 ORDER BY numero_tanda ASC, id ASC
+                 LIMIT ?'
+            );
+            if ($stmtPend) {
+                $stmtPend->bind_param('ii', $id_campana, $disponibles_hoy);
+                if (@$stmtPend->execute()) {
+                    $resPend = $stmtPend->get_result();
+                    if ($resPend) {
+                        while ($rp = $resPend->fetch_assoc()) {
+                            $cola[] = $rp;
+                        }
+                    }
+                }
+                $stmtPend->close();
+            }
+        }
+
+        registrar_auditoria(
+            'campanas',
+            'REANUDAR_CAMPANA_PAUSADA',
+            "Reanudación de campaña #{$id_campana} ({$campRefrescada['nombre_campana']}) desde {$estActual} a {$nuevo_estado} (Lote hoy: " . count($cola) . " de {$pendientesTotales} pendientes, cadencia {$cadencia_ms}ms)",
+            [
+                'id_campana' => $id_campana,
+                'estado'     => $estActual,
+                'pendientes' => $pendientesTotales,
+            ],
+            [
+                'id_campana'           => $id_campana,
+                'estado'               => $nuevo_estado,
+                'pendientes_totales'   => $pendientesTotales,
+                'lote_despacho_hoy'    => count($cola),
+                'disponibles_hoy'      => $disponibles_hoy,
+                'limite_diario_sede'   => $quotaInfo['limite_diario_sede'],
+                'enviados_hoy_sede'    => $quotaInfo['enviados_hoy_sede'],
+                'cadencia_ms'          => $cadencia_ms,
+            ],
+            $con,
+            $id_usuario,
+            $id_sede
+        );
+
+        $commitFn();
+
+        $msgResume = count($cola) > 0
+            ? "Campaña \"{$campRefrescada['nombre_campana']}\" reanudada: despachando tanda disponible de " . count($cola) . " destinatario(s) con cadencia de {$cadencia_ms} ms."
+            : "Campaña \"{$campRefrescada['nombre_campana']}\" reactivada en Piloto Automático. El cupo diario de hoy ({$quotaInfo['tope_efectivo']} msgs) ya se completó, por lo que continuará automáticamente en la siguiente jornada.";
+
+        return [
+            'status'               => 'success',
+            'id_campana'           => $id_campana,
+            'nombre_campana'       => (string)($campRefrescada['nombre_campana'] ?? ''),
+            'template_language'    => (string)($campRefrescada['template_language'] ?? 'es'),
+            'estado_anterior'      => $estActual,
+            'nuevo_estado'         => $nuevo_estado,
+            'pendientes_totales'   => $pendientesTotales,
+            'disponibles_hoy'      => $disponibles_hoy,
+            'disponibles_hoy_sede' => $quotaInfo['disponibles_hoy_sede'],
+            'limite_diario_sede'   => $quotaInfo['limite_diario_sede'],
+            'enviados_hoy_sede'    => $quotaInfo['enviados_hoy_sede'],
+            'cadencia_ms'          => $cadencia_ms,
+            'cupo_agotado_hoy'     => ($disponibles_hoy <= 0),
+            'cola_envio'           => $cola,
+            'message'              => $msgResume,
+        ];
+    } catch (Throwable $e) {
+        $rollbackFn();
+        starfi_log_exception('campanas', 'Excepción en starfi_resume_paused_campaign_tx', [
+            'id_campana' => $id_campana,
+            'error'      => $e->getMessage(),
+        ]);
+        return ['status' => 'error', 'http_code' => 500, 'code' => 'RESUME_EXCEPTION', 'message' => 'Error interno al reanudar la campaña.'];
+    }
+}
+
+/**
+ * [OT Desglosada 3/5] Anula definitivamente una campaña activa o pausada bajo bloqueo pesimista FOR UPDATE:
+ * - Exige motivo obligatorio (>= 4 caracteres).
+ * - Pasa la campaña a estado ANULADA persistiendo motivo_anulacion, anulado_por y fecha_anulacion.
+ * - Actualiza todos los destinatarios en PENDIENTE o PROCESANDO (sin wamid) a CANCELADO con costo_usd = 0.0000.
+ * - Recalcula las métricas reales únicamente de lo ya enviado (recalcularMetricasCampana).
+ * - Libera la cuota diaria restante de la sede y registra en auditoría (registrar_auditoria).
+ */
+function starfi_cancel_active_campaign_tx(
+    mysqli $con,
+    int $id_campana,
+    string $motivo_raw,
+    int $id_usuario,
+    bool $es_global,
+    int $id_sede_usuario
+): array {
+    if ($id_campana <= 0) {
+        return ['status' => 'error', 'http_code' => 400, 'code' => 'ID_INVALIDO', 'message' => 'ID de campaña inválido.'];
+    }
+
+    $motivo = trim(preg_replace('/\s+/', ' ', $motivo_raw));
+    if (mb_strlen($motivo, 'UTF-8') < 4) {
+        return [
+            'status'    => 'error',
+            'http_code' => 400,
+            'code'      => 'MOTIVO_OBLIGATORIO',
+            'message'   => 'Debe especificar un motivo obligatorio (mínimo 4 caracteres) para anular la campaña de difusión.',
+        ];
+    }
+
+    $ownTx = !(function_exists('starfi_tx_is_active') && starfi_tx_is_active($con));
+    if ($ownTx) {
+        $con->begin_transaction();
+        starfi_tx_set_active($con, true);
+    } else {
+        @$con->query('SAVEPOINT sp_ot3_cancel_camp');
+    }
+
+    $rollbackFn = static function () use ($con, $ownTx): void {
+        if ($ownTx) {
+            @$con->rollback();
+            starfi_tx_set_active($con, false);
+        } else {
+            @$con->query('ROLLBACK TO SAVEPOINT sp_ot3_cancel_camp');
+        }
+    };
+    $commitFn = static function () use ($con, $ownTx): void {
+        if ($ownTx) {
+            $con->commit();
+            starfi_tx_set_active($con, false);
+        } else {
+            @$con->query('RELEASE SAVEPOINT sp_ot3_cancel_camp');
+        }
+    };
+
+    try {
+        $camp = null;
+        $stmtLock = $con->prepare('SELECT * FROM campanas_difusion WHERE id = ? LIMIT 1 FOR UPDATE');
+        if (!$stmtLock) {
+            $rollbackFn();
+            return ['status' => 'error', 'http_code' => 500, 'code' => 'DB_ERROR', 'message' => 'No fue posible bloquear la campaña para anulación segura.'];
+        }
+        $stmtLock->bind_param('i', $id_campana);
+        if (@$stmtLock->execute()) {
+            $resLk = $stmtLock->get_result();
+            $camp = ($resLk && $resLk->num_rows > 0) ? $resLk->fetch_assoc() : null;
+        }
+        $stmtLock->close();
+
+        if (!$camp) {
+            $rollbackFn();
+            return ['status' => 'error', 'http_code' => 404, 'code' => 'CAMPANA_NO_ENCONTRADA', 'message' => 'Campaña no encontrada.'];
+        }
+
+        $id_sede = intval($camp['id_sede']);
+        if (!$es_global && ($id_sede_usuario <= 0 || $id_sede !== $id_sede_usuario)) {
+            $rollbackFn();
+            return ['status' => 'error', 'http_code' => 403, 'code' => 'FORBIDDEN_SEDE', 'message' => 'Acceso denegado: no puede anular campañas de otra sede.'];
+        }
+
+        $estActual = strtoupper(trim((string)($camp['estado'] ?? '')));
+        if (in_array($estActual, ['ANULADA', 'CANCELADA', 'COMPLETADA'], true)) {
+            $rollbackFn();
+            return [
+                'status'    => 'error',
+                'http_code' => 409,
+                'code'      => 'ESTADO_NO_ANULABLE',
+                'message'   => "No es posible anular una campaña que ya se encuentra en estado {$estActual}.",
+            ];
+        }
+
+        // Bloquear filas PENDIENTE / PROCESANDO sin wamid para evitar condición de carrera con trabajadores activos
+        $stmtLockDest = $con->prepare(
+            'SELECT id FROM campanas_difusion_destinatarios
+             WHERE id_campana = ?
+               AND estado_envio IN (\'PENDIENTE\', \'PROCESANDO\')
+               AND (id_mensaje_meta IS NULL OR id_mensaje_meta = \'\')
+             FOR UPDATE'
+        );
+        if ($stmtLockDest) {
+            $stmtLockDest->bind_param('i', $id_campana);
+            @$stmtLockDest->execute();
+            $stmtLockDest->store_result();
+            $stmtLockDest->close();
+        }
+
+        $detalleCancelacion = 'Anulada manualmente: ' . mb_substr($motivo, 0, 220, 'UTF-8');
+        $canceladosCount = 0;
+        $stmtCancelDest = $con->prepare(
+            'UPDATE campanas_difusion_destinatarios
+             SET estado_envio = \'CANCELADO\',
+                 costo_usd = 0.0000,
+                 error_detalle = ?
+             WHERE id_campana = ?
+               AND estado_envio IN (\'PENDIENTE\', \'PROCESANDO\')
+               AND (id_mensaje_meta IS NULL OR id_mensaje_meta = \'\')'
+        );
+        if ($stmtCancelDest) {
+            $stmtCancelDest->bind_param('si', $detalleCancelacion, $id_campana);
+            if (@$stmtCancelDest->execute()) {
+                $canceladosCount = max(0, intval($stmtCancelDest->affected_rows));
+            }
+            $stmtCancelDest->close();
+        }
+
+        // Recalcular métricas reales de lo ya enviado (enviados, entregados, leidos, respondidos, fallidos, cancelados, costo_real_usd)
+        recalcularMetricasCampana($con, $id_campana);
+
+        $colsCampAnul = [];
+        $rColsA = @$con->query('SHOW COLUMNS FROM campanas_difusion');
+        if ($rColsA) {
+            while ($ca = $rColsA->fetch_assoc()) {
+                $colsCampAnul[$ca['Field']] = true;
+            }
+        }
+
+        if (isset($colsCampAnul['motivo_anulacion']) && isset($colsCampAnul['anulado_por']) && isset($colsCampAnul['fecha_anulacion'])) {
+            $stmtUpdCamp = $con->prepare(
+                'UPDATE campanas_difusion
+                 SET estado = \'ANULADA\',
+                     motivo_anulacion = ?,
+                     anulado_por = ?,
+                     fecha_anulacion = NOW(),
+                     fecha_fin = NOW(),
+                     pendientes = 0,
+                     piloto_automatico = 0
+                 WHERE id = ?'
+            );
+            if ($stmtUpdCamp) {
+                $stmtUpdCamp->bind_param('sii', $motivo, $id_usuario, $id_campana);
+                @$stmtUpdCamp->execute();
+                $stmtUpdCamp->close();
+            }
+        } else {
+            $stmtUpdCamp = $con->prepare(
+                'UPDATE campanas_difusion
+                 SET estado = \'ANULADA\',
+                     fecha_fin = NOW(),
+                     pendientes = 0,
+                     piloto_automatico = 0
+                 WHERE id = ?'
+            );
+            if ($stmtUpdCamp) {
+                $stmtUpdCamp->bind_param('i', $id_campana);
+                @$stmtUpdCamp->execute();
+                $stmtUpdCamp->close();
+            }
+        }
+
+        $campFinal = obtenerCampanaPorId($con, $id_campana) ?? array_merge($camp, ['estado' => 'ANULADA', 'pendientes' => 0]);
+        $quotaPost = starfi_compute_sede_and_campaign_daily_quota(
+            $con,
+            $id_sede,
+            $id_campana,
+            intval($camp['cuota_diaria_programada'] ?? 250)
+        );
+
+        $enviadosReales = intval($campFinal['enviados'] ?? 0);
+        $costoRealFinal = round(floatval($campFinal['costo_real_usd'] ?? 0), 4);
+
+        registrar_auditoria(
+            'campanas',
+            'ANULAR_CAMPANA_ACTIVA',
+            "Anulación definitiva de campaña #{$id_campana} ({$camp['nombre_campana']}). Motivo: {$motivo}. Destinatarios cancelados a \$0.0000: {$canceladosCount}. Enviados reales conservados: {$enviadosReales} (\$" . number_format($costoRealFinal, 4, '.', '') . " USD). Cuota diaria libre en sede: {$quotaPost['disponibles_hoy_sede']}/{$quotaPost['limite_diario_sede']}.",
+            [
+                'id_campana'     => $id_campana,
+                'estado'         => $estActual,
+                'pendientes'     => intval($camp['pendientes'] ?? 0),
+                'enviados'       => intval($camp['enviados'] ?? 0),
+                'costo_real_usd' => round(floatval($camp['costo_real_usd'] ?? 0), 4),
+            ],
+            [
+                'id_campana'                   => $id_campana,
+                'estado'                       => 'ANULADA',
+                'motivo_anulacion'             => $motivo,
+                'anulado_por'                  => $id_usuario,
+                'destinatarios_cancelados'     => $canceladosCount,
+                'pendientes'                   => 0,
+                'enviados_reales'              => $enviadosReales,
+                'costo_real_usd'               => $costoRealFinal,
+                'cuota_diaria_disponible_sede' => $quotaPost['disponibles_hoy_sede'],
+                'limite_diario_sede'           => $quotaPost['limite_diario_sede'],
+            ],
+            $con,
+            $id_usuario,
+            $id_sede
+        );
+
+        $commitFn();
+
+        return [
+            'status'                       => 'success',
+            'id_campana'                   => $id_campana,
+            'nombre_campana'               => (string)($camp['nombre_campana'] ?? ''),
+            'estado_anterior'              => $estActual,
+            'nuevo_estado'                 => 'ANULADA',
+            'motivo_anulacion'             => $motivo,
+            'destinatarios_cancelados'     => $canceladosCount,
+            'pendientes'                   => 0,
+            'enviados_reales'              => $enviadosReales,
+            'costo_real_usd'               => $costoRealFinal,
+            'cuota_diaria_disponible_sede' => $quotaPost['disponibles_hoy_sede'],
+            'limite_diario_sede'           => $quotaPost['limite_diario_sede'],
+            'enviados_hoy_sede'            => $quotaPost['enviados_hoy_sede'],
+            'message'                      => "Campaña \"{$camp['nombre_campana']}\" anulada correctamente. {$canceladosCount} destinatario(s) pasaron a CANCELADO (\$0.0000 USD) y la sede conserva {$quotaPost['disponibles_hoy_sede']} mensajes disponibles hoy.",
+        ];
+    } catch (Throwable $e) {
+        $rollbackFn();
+        starfi_log_exception('campanas', 'Excepción en starfi_cancel_active_campaign_tx', [
+            'id_campana' => $id_campana,
+            'error'      => $e->getMessage(),
+        ]);
+        return ['status' => 'error', 'http_code' => 500, 'code' => 'CANCEL_EXCEPTION', 'message' => 'Error interno al anular la campaña.'];
+    }
 }
 
 if (defined('CAMPANAS_LIB_ONLY')) {
@@ -1965,6 +2921,11 @@ switch ($action) {
             echo json_encode(['status' => 'error', 'message' => 'Acceso denegado: solo puede gestionar campañas de su propia sede.']);
             exit;
         }
+        if (in_array(strtoupper(trim((string)($camp['estado'] ?? ''))), ['ANULADA', 'CANCELADA'], true)) {
+            http_response_code(409);
+            echo json_encode(['status' => 'error', 'code' => 'CAMPANA_ANULADA', 'message' => 'No es posible aprobar ni iniciar una campaña anulada.']);
+            exit;
+        }
 
         $guardMoraApprove = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $id_sede);
         if (!$guardMoraApprove['allowed']) {
@@ -2309,6 +3270,11 @@ switch ($action) {
         $id_sede = intval($camp['id_sede']);
         if (!$es_global && $id_sede_usuario > 0 && $id_sede !== $id_sede_usuario) {
             echo json_encode(['status' => 'error', 'message' => 'Acceso denegado: solo puede editar campañas de su propia sede.']);
+            exit;
+        }
+        if (in_array(strtoupper(trim((string)($camp['estado'] ?? ''))), ['ANULADA', 'CANCELADA'], true)) {
+            http_response_code(409);
+            echo json_encode(['status' => 'error', 'code' => 'CAMPANA_ANULADA', 'message' => 'No es posible editar una campaña que fue anulada.']);
             exit;
         }
 
@@ -2685,6 +3651,11 @@ switch ($action) {
                     echo json_encode(['status' => 'error', 'message' => 'Acceso denegado a campaña de otra sede.']);
                     exit;
                 }
+                if (in_array(strtoupper(trim((string)($camp_ant['estado'] ?? ''))), ['ANULADA', 'CANCELADA'], true)) {
+                    http_response_code(409);
+                    echo json_encode(['status' => 'error', 'code' => 'CAMPANA_ANULADA', 'message' => 'No es posible activar Piloto Automático en una campaña anulada.']);
+                    exit;
+                }
                 $stmtTog = $con->prepare('UPDATE campanas_difusion SET piloto_automatico = ? WHERE id = ?');
                 if ($stmtTog) {
                     $stmtTog->bind_param('ii', $activo, $id_campana);
@@ -2707,15 +3678,49 @@ switch ($action) {
         break;
 
     // =========================================================================
+    // 4.3B [OT 3/5] PAUSAR, REANUDAR Y ANULAR DIFUSIÓN ACTIVA CON FOR UPDATE
+    // =========================================================================
+    case 'pause_active_campaign':
+        $id_campana = intval($_POST['id_campana'] ?? 0);
+        $motivo_opc = trim((string)($_POST['motivo'] ?? ''));
+        $resPause = starfi_pause_active_campaign_tx($con, $id_campana, $id_usuario, $es_global, $id_sede_usuario, $motivo_opc);
+        if (($resPause['status'] ?? '') !== 'success' && !empty($resPause['http_code'])) {
+            http_response_code(intval($resPause['http_code']));
+        }
+        echo json_encode($resPause);
+        break;
+
+    case 'resume_paused_campaign':
+        $id_campana = intval($_POST['id_campana'] ?? 0);
+        $resResume = starfi_resume_paused_campaign_tx($con, $id_campana, $id_usuario, $es_global, $id_sede_usuario);
+        if (($resResume['status'] ?? '') !== 'success' && !empty($resResume['http_code'])) {
+            http_response_code(intval($resResume['http_code']));
+        }
+        echo json_encode($resResume);
+        break;
+
+    case 'cancel_active_campaign':
+        $id_campana = intval($_POST['id_campana'] ?? 0);
+        $motivo_req = trim((string)($_POST['motivo_anulacion'] ?? ($_POST['motivo'] ?? '')));
+        $resCancel = starfi_cancel_active_campaign_tx($con, $id_campana, $motivo_req, $id_usuario, $es_global, $id_sede_usuario);
+        if (($resCancel['status'] ?? '') !== 'success' && !empty($resCancel['http_code'])) {
+            http_response_code(intval($resCancel['http_code']));
+        }
+        echo json_encode($resCancel);
+        break;
+
+    // =========================================================================
     // 4.4 CONSULTAR SI HAY LOTES PENDIENTES HOY DE CAMPAÑAS APROBADAS EN PILOTO AUTOMÁTICO
     // =========================================================================
     case 'check_autopilot_due':
         $stmtUnstickAp = $con->prepare(
-            'UPDATE campanas_difusion_destinatarios
-             SET estado_envio = \'PENDIENTE\'
-             WHERE estado_envio = \'PROCESANDO\'
-               AND (id_mensaje_meta IS NULL OR id_mensaje_meta = \'\')
-               AND fecha_envio < DATE_SUB(NOW(), INTERVAL 3 MINUTE)'
+            'UPDATE campanas_difusion_destinatarios d
+             INNER JOIN campanas_difusion c ON c.id = d.id_campana
+             SET d.estado_envio = \'PENDIENTE\'
+             WHERE d.estado_envio = \'PROCESANDO\'
+               AND (d.id_mensaje_meta IS NULL OR d.id_mensaje_meta = \'\')
+               AND d.fecha_envio < DATE_SUB(NOW(), INTERVAL 3 MINUTE)
+               AND c.estado NOT IN (\'ANULADA\', \'CANCELADA\')'
         );
         if ($stmtUnstickAp) {
             @$stmtUnstickAp->execute();
@@ -2884,21 +3889,9 @@ switch ($action) {
             exit;
         }
 
-        if ($camp['estado'] === 'PENDIENTE_APROBACION' || empty($camp['aprobado_por'])) {
-            echo json_encode([
-                'status' => 'error',
-                'message' => 'Esta campaña aún se encuentra PENDIENTE DE APROBACIÓN. Debe ser aprobada antes de iniciar el envío.'
-            ]);
-            exit;
-        }
-        if ($camp['estado'] === 'PAUSADA_FALLO_PAGO') {
-            echo json_encode([
-                'status'          => 'payment_failed',
-                'code'            => 'META_PAYMENT_ISSUE_131042',
-                'costo_usd'       => 0.0000,
-                'paused_campaign' => true,
-                'message'         => '🚨 Campaña pausada automáticamente por fallo de pago en Meta Cloud API (PAUSADA_FALLO_PAGO). Regularice el método de pago en Meta Business Suite y pulse Reanudar.'
-            ]);
+        $hotCheck = starfi_check_campaign_hot_dispatch_allowed($con, $id_campana);
+        if (!$hotCheck['allowed']) {
+            echo json_encode($hotCheck);
             exit;
         }
         $guardMoraDisp = WabaBillingGuardService::checkSedeCanDispatchPaidWaba($con, $id_sede);
@@ -3065,12 +4058,17 @@ switch ($action) {
             exit;
         }
 
-        // Reclamo atómico de la fila
+        // Reclamo atómico de la fila verificando simultáneamente que la campaña NO haya sido pausada ni anulada en caliente
         $claimed = false;
         $stmtClaim = $con->prepare(
-            'UPDATE campanas_difusion_destinatarios
-             SET estado_envio = \'PROCESANDO\', fecha_envio = NOW()
-             WHERE id = ? AND id_campana = ? AND estado_envio = \'PENDIENTE\' AND (id_mensaje_meta IS NULL OR id_mensaje_meta = \'\')'
+            'UPDATE campanas_difusion_destinatarios d
+             INNER JOIN campanas_difusion c ON c.id = d.id_campana
+             SET d.estado_envio = \'PROCESANDO\', d.fecha_envio = NOW()
+             WHERE d.id = ?
+               AND d.id_campana = ?
+               AND d.estado_envio = \'PENDIENTE\'
+               AND (d.id_mensaje_meta IS NULL OR d.id_mensaje_meta = \'\')
+               AND c.estado NOT IN (\'PAUSADA_MANUAL\', \'ANULADA\', \'CANCELADA\', \'PAUSADA_FALLO_PAGO\', \'SUSPENDIDA_POR_MORA\', \'PENDIENTE_APROBACION\')'
         );
         if ($stmtClaim) {
             $stmtClaim->bind_param('ii', $id_destinatario, $id_campana);
@@ -3080,6 +4078,11 @@ switch ($action) {
             $stmtClaim->close();
         }
         if (!$claimed) {
+            $hotAfterClaim = starfi_check_campaign_hot_dispatch_allowed($con, $id_campana);
+            if (!$hotAfterClaim['allowed']) {
+                echo json_encode($hotAfterClaim);
+                exit;
+            }
             echo json_encode([
                 'status' => 'already_processed',
                 'skipped' => true,
@@ -3667,19 +4670,26 @@ switch ($action) {
                 exit;
             }
 
-            usleep(2000000);
+            $est_antes_fin = strtoupper(trim((string)($camp_antes['estado'] ?? '')));
+            if (!in_array($est_antes_fin, ['PAUSADA_MANUAL', 'ANULADA', 'CANCELADA'], true)) {
+                usleep(2000000);
+            }
             recalcularMetricasCampana($con, $id_campana);
             $rp = obtenerCampanaPorId($con, $id_campana);
             $pend = $rp ? intval($rp['pendientes']) : 0;
             $piloto = $rp ? intval($rp['piloto_automatico']) : 1;
             $est_actual_fin = strtoupper(trim((string)($rp['estado'] ?? '')));
-            if (in_array($est_actual_fin, ['PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA'], true)) {
+            if (in_array($est_actual_fin, ['PAUSADA_MANUAL', 'ANULADA', 'CANCELADA', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA', 'TOPE_PRESUPUESTO'], true)) {
                 $nuevo_estado = $est_actual_fin;
             } else {
                 $nuevo_estado = ($pend > 0) ? ($piloto === 1 ? 'PILOTO_AUTOMATICO' : 'EN_COLA_DIARIA') : 'COMPLETADA';
             }
 
-            $stmtFin = $con->prepare('UPDATE campanas_difusion SET estado = ?, fecha_fin = NOW() WHERE id = ?');
+            if (in_array($nuevo_estado, ['COMPLETADA', 'ANULADA', 'CANCELADA'], true)) {
+                $stmtFin = $con->prepare('UPDATE campanas_difusion SET estado = ?, fecha_fin = COALESCE(fecha_fin, NOW()) WHERE id = ?');
+            } else {
+                $stmtFin = $con->prepare('UPDATE campanas_difusion SET estado = ? WHERE id = ?');
+            }
             if ($stmtFin) {
                 $stmtFin->bind_param('si', $nuevo_estado, $id_campana);
                 @$stmtFin->execute();
@@ -3754,6 +4764,24 @@ switch ($action) {
         $id_sede = intval($camp['id_sede']);
         if (!$es_global && $id_sede_usuario > 0 && $id_sede !== $id_sede_usuario) {
             echo json_encode(['status' => 'error', 'message' => 'Acceso denegado: solo puede gestionar campañas de su propia sede.']);
+            exit;
+        }
+
+        $est_queue_chk = strtoupper(trim((string)($camp['estado'] ?? '')));
+        if (in_array($est_queue_chk, ['ANULADA', 'CANCELADA'], true)) {
+            echo json_encode([
+                'status'  => 'error',
+                'code'    => 'CAMPANA_ANULADA',
+                'message' => 'Esta campaña fue anulada y su cola fue cancelada definitivamente.',
+            ]);
+            exit;
+        }
+        if ($est_queue_chk === 'PAUSADA_MANUAL') {
+            echo json_encode([
+                'status'  => 'error',
+                'code'    => 'PAUSADA_MANUAL',
+                'message' => 'Esta campaña se encuentra en pausa manual (PAUSADA_MANUAL). Utilice el botón Reanudar para continuar el envío.',
+            ]);
             exit;
         }
 

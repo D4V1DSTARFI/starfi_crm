@@ -100,9 +100,11 @@
                         </div>
                     </div>
 
+                    <div id="detBannerAnulacionModal" class="d-none mb-3"></div>
+
                     <!-- Filtros rápidos dentro del modal + Buscador + Exportar CSV -->
                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                        <div class="btn-group btn-group-sm" role="group" id="detGrupoFiltrosEstadoModal">
+                        <div class="btn-group btn-group-sm flex-wrap" role="group" id="detGrupoFiltrosEstadoModal">
                             <button type="button" class="btn btn-outline-dark active"
                                 onclick="filtrarTablaDestinatariosModal('TODOS', this)">Todos</button>
                             <button type="button" class="btn btn-outline-success"
@@ -113,6 +115,8 @@
                                 onclick="filtrarTablaDestinatariosModal('PENDIENTE', this)">Pendientes</button>
                             <button type="button" class="btn btn-outline-danger"
                                 onclick="filtrarTablaDestinatariosModal('FALLIDO', this)">Fallidos</button>
+                            <button type="button" class="btn btn-outline-dark"
+                                onclick="filtrarTablaDestinatariosModal('CANCELADO', this)">Cancelados</button>
                         </div>
                         <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
                             <div class="input-group input-group-sm" style="width: 240px;">

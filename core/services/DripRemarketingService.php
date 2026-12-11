@@ -217,7 +217,7 @@ class DripRemarketingService {
         if ($onlyCampanaId > 0) {
             $stmtC = $con->prepare("
                 SELECT * FROM campanas_difusion
-                WHERE id = ? AND drip_activo = 1 AND estado NOT IN ('CANCELADA', 'PENDIENTE_APROBACION', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA')
+                WHERE id = ? AND drip_activo = 1 AND estado NOT IN ('ANULADA', 'CANCELADA', 'PAUSADA_MANUAL', 'PENDIENTE_APROBACION', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA')
                 LIMIT 1
             ");
             if (!$stmtC) {
@@ -229,7 +229,7 @@ class DripRemarketingService {
                 SELECT * FROM campanas_difusion
                 WHERE drip_activo = 1
                   AND aprobado_por IS NOT NULL
-                  AND estado NOT IN ('CANCELADA', 'PENDIENTE_APROBACION', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA')
+                  AND estado NOT IN ('ANULADA', 'CANCELADA', 'PAUSADA_MANUAL', 'PENDIENTE_APROBACION', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA')
                 ORDER BY id ASC
             ");
             if (!$stmtC) {

@@ -28,6 +28,7 @@ let ECO_STATE = {
     },
     enviandoCola: false,
     detenerSolicitado: false,
+    campanaActivaEnCola: 0,
     destinatariosModalCache: [],
     campanaModalActual: null
 };
@@ -2235,6 +2236,7 @@ async function verificarPilotoAutomaticoDiario() {
 async function procesarColaDeEnvio(idCampana, cola, cadenciaMs, langCode = 'es') {
     ECO_STATE.enviandoCola = true;
     ECO_STATE.detenerSolicitado = false;
+    ECO_STATE.campanaActivaEnCola = parseInt(idCampana, 10) || 0;
 
     const boxConsola = document.getElementById('boxConsolaEnvio');
     const lblEstado = document.getElementById('lblEstadoConsola');
@@ -2243,14 +2245,17 @@ async function procesarColaDeEnvio(idCampana, cola, cadenciaMs, langCode = 'es')
     const logDiv = document.getElementById('logConsolaEnvio');
     const btnLanzar = document.getElementById('btnLanzarCampana');
     const btnDetener = document.getElementById('btnDetenerCola');
+    const btnAnularViva = document.getElementById('btnAnularColaViva');
 
     boxConsola.classList.remove('d-none');
     btnDetener.classList.remove('d-none');
+    if (btnAnularViva) btnAnularViva.classList.remove('d-none');
     btnLanzar.disabled = true;
     logDiv.innerHTML = '';
 
     let enviadosOk = 0;
     let fallidos = 0;
+    let motivoSalidaCaliente = '';
     const total = cola.length;
     const campObj = ECO_STATE.campanas.find(c => parseInt(c.id, 10) === parseInt(idCampana, 10)) || null;
     const liveImgUrl = (campObj && campObj.header_imagen_path)
@@ -2270,7 +2275,8 @@ async function procesarColaDeEnvio(idCampana, cola, cadenciaMs, langCode = 'es')
 
     for (let i = 0; i < total; i++) {
         if (ECO_STATE.detenerSolicitado) {
-            logDiv.innerHTML = `<div class="text-warning">⏸ Envío pausado manualmente por el operador. Los restantes quedan como PENDIENTE.</div>` + logDiv.innerHTML;
+            if (!motivoSalidaCaliente) motivoSalidaCaliente = 'PAUSADA_MANUAL';
+            logDiv.innerHTML = `<div class="text-warning fw-bold">⏸ Envío detenido en caliente por el operador. La cola PENDIENTE restante permanece protegida.</div>` + logDiv.innerHTML;
             break;
         }
 
@@ -2340,6 +2346,14 @@ async function procesarColaDeEnvio(idCampana, cola, cadenciaMs, langCode = 'es')
                     bodyHtml: `<p class="mb-2">${escapeHtml(res.message || '')}</p><div class="alert alert-warning small mb-0"><strong>Protección Activa:</strong> Ningún mensaje rechazado fue cobrado (<code>$0.0000 USD</code>) y las colas pendientes quedaron protegidas en estado <code>PAUSADA_FALLO_PAGO</code>.</div>`
                 });
                 break;
+            } else if (res.status === 'paused_manual' || res.code === 'PAUSADA_MANUAL') {
+                motivoSalidaCaliente = 'PAUSADA_MANUAL';
+                logDiv.innerHTML = `<div class="text-warning fw-bold">⏸ ${escapeHtml(res.message || 'Campaña pausada manualmente (PAUSADA_MANUAL). Cola PENDIENTE conservada intacta.')}</div>` + logDiv.innerHTML;
+                break;
+            } else if (res.status === 'cancelled' || res.code === 'CAMPANA_ANULADA') {
+                motivoSalidaCaliente = 'ANULADA';
+                logDiv.innerHTML = `<div class="text-danger fw-bold">🛑 ${escapeHtml(res.message || 'Campaña anulada en caliente (ANULADA). Envío abortado con costo $0.0000 USD.')}</div>` + logDiv.innerHTML;
+                break;
             } else if (res.status === 'mora_blocked' || res.code === 'SUSPENDIDA_POR_MORA') {
                 logDiv.innerHTML = `<div class="text-danger fw-bold">🚫 ${escapeHtml(res.message || 'Sede suspendida por mora')}</div>` + logDiv.innerHTML;
                 mostrarToastStarfi(res.message || 'Sede suspendida preventivamente por mora.', 'danger');
@@ -2376,21 +2390,338 @@ async function procesarColaDeEnvio(idCampana, cola, cadenciaMs, langCode = 'es')
     }
 
     ECO_STATE.enviandoCola = false;
+    ECO_STATE.campanaActivaEnCola = 0;
     btnDetener.classList.add('d-none');
+    if (btnAnularViva) btnAnularViva.classList.add('d-none');
     btnLanzar.disabled = false;
-    lblEstado.innerHTML = `<i class="fa-solid fa-circle-check text-success me-1"></i>Lote finalizado (${enviadosOk} enviados, ${fallidos} fallidos)`;
+    if (motivoSalidaCaliente === 'ANULADA') {
+        lblEstado.innerHTML = `<i class="fa-solid fa-ban text-danger me-1"></i>Difusión anulada en caliente (${enviadosOk} enviados previos)`;
+    } else if (motivoSalidaCaliente === 'PAUSADA_MANUAL') {
+        lblEstado.innerHTML = `<i class="fa-solid fa-circle-pause text-warning me-1"></i>Difusión en pausa manual (${enviadosOk} enviados, cola PENDIENTE conservada)`;
+    } else {
+        lblEstado.innerHTML = `<i class="fa-solid fa-circle-check text-success me-1"></i>Lote finalizado (${enviadosOk} enviados, ${fallidos} fallidos)`;
+    }
     actualizarVistaPreviaCampana(null);
 
-    mostrarToastStarfi(
-        `Difusión finalizada: <strong>${enviadosOk} enviados</strong>${fallidos > 0 ? `, <span class="text-warning">${fallidos} fallidos</span>` : ''} de ${total} destinatarios.`,
-        fallidos === 0 ? 'success' : (enviadosOk > 0 ? 'warning' : 'danger')
-    );
+    if (!motivoSalidaCaliente) {
+        mostrarToastStarfi(
+            `Difusión finalizada: ${enviadosOk} enviados${fallidos > 0 ? `, ${fallidos} fallidos` : ''} de ${total} destinatarios.`,
+            fallidos === 0 ? 'success' : (enviadosOk > 0 ? 'warning' : 'danger')
+        );
+    }
 
     recargarEcosistema();
 }
 
-function detenerColaEnvio() {
-    ECO_STATE.detenerSolicitado = true;
+async function detenerColaEnvio(btnEl = null) {
+    const idActiva = parseInt(ECO_STATE.campanaActivaEnCola || 0, 10);
+    if (idActiva > 0) {
+        await pausarCampanaActiva(idActiva, btnEl);
+    } else {
+        ECO_STATE.detenerSolicitado = true;
+    }
+}
+
+async function anularColaEnvioActiva(btnEl = null) {
+    const idActiva = parseInt(ECO_STATE.campanaActivaEnCola || 0, 10);
+    if (idActiva > 0) {
+        await anularCampanaActiva(idActiva, btnEl);
+    }
+}
+
+// =========================================================================
+// [OT 3/5] PAUSAR, REANUDAR Y ANULAR DIFUSIÓN ACTIVA CON SWEETALERT2 Y AUDITORÍA
+// =========================================================================
+async function pausarCampanaActiva(idCampana, btnEl = null) {
+    const idNum = parseInt(idCampana, 10) || 0;
+    if (idNum <= 0) return;
+
+    const camp = ECO_STATE.campanas.find(c => parseInt(c.id, 10) === idNum) || null;
+    const nomCamp = camp ? camp.nombre_campana : `Campaña #${idNum}`;
+    const pendCamp = camp ? parseInt(camp.pendientes || 0, 10) : 0;
+
+    let confirmado = false;
+    if (typeof Swal !== 'undefined') {
+        const resSwal = await Swal.fire({
+            title: '¿Pausar difusión en vivo?',
+            html: `
+                <div class="text-start small">
+                    <p class="mb-2">La campaña <strong>"${escapeHtml(nomCamp)}"</strong> pasará inmediatamente a estado <code>PAUSADA_MANUAL</code>:</p>
+                    <ul class="mb-0 ps-3">
+                        <li>Se detendrá en el acto cualquier envío activo en pantalla o en <strong>Piloto Automático</strong>.</li>
+                        <li>Los <strong>${pendCamp} destinatario(s)</strong> en estado <code>PENDIENTE</code> se conservarán intactos para cuando decida pulsar <strong>Reanudar</strong>.</li>
+                    </ul>
+                </div>
+            `,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#D97706',
+            cancelButtonColor: '#64748B',
+            confirmButtonText: '<i class="fa-solid fa-pause me-1"></i>Sí, Pausar Ahora',
+            cancelButtonText: 'Continuar Envío',
+            reverseButtons: true
+        });
+        confirmado = !!resSwal.isConfirmed;
+    } else {
+        confirmado = await mostrarDialogoStarfi({
+            badge: 'PAUSA EN CALIENTE',
+            badgeColor: '#D97706',
+            title: `¿Pausar "${nomCamp}"?`,
+            icon: 'fa-solid fa-pause',
+            confirmText: 'Sí, Pausar Ahora',
+            confirmColor: '#D97706',
+            cancelText: 'Volver',
+            bodyHtml: `<p class="mb-0">La campaña pasará a <strong>PAUSADA_MANUAL</strong> conservando intacta su cola PENDIENTE.</p>`
+        });
+    }
+
+    if (!confirmado) return;
+
+    const lockKey = `ot3_pause_${idNum}`;
+    if (!lockSprint3Btn(lockKey, btnEl, '<i class="fa-solid fa-spinner fa-spin"></i>')) return;
+
+    if (parseInt(ECO_STATE.campanaActivaEnCola || 0, 10) === idNum) {
+        ECO_STATE.detenerSolicitado = true;
+    }
+
+    try {
+        const fd = new FormData();
+        fd.append('action', 'pause_active_campaign');
+        fd.append('id_campana', idNum);
+
+        const resp = await fetch('back_campanas.php', { method: 'POST', body: fd });
+        const data = await resp.json();
+
+        if (data && data.status === 'success') {
+            mostrarToastStarfi(data.message || 'Campaña pausada manualmente conservando la cola PENDIENTE.', 'warning');
+            await recargarEcosistema();
+        } else {
+            mostrarToastStarfi((data && data.message) || 'No fue posible pausar la campaña.', 'danger');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarToastStarfi('Error de conexión al pausar la campaña.', 'danger');
+    } finally {
+        unlockSprint3Btn(lockKey, btnEl);
+    }
+}
+
+async function reanudarCampanaPausada(idCampana, btnEl = null) {
+    const idNum = parseInt(idCampana, 10) || 0;
+    if (idNum <= 0) return;
+
+    if (ECO_STATE.enviandoCola) {
+        mostrarToastStarfi('Ya existe un despacho activo en la consola en vivo. Espere o páuselo antes de reanudar otra campaña.', 'warning');
+        return;
+    }
+
+    const camp = ECO_STATE.campanas.find(c => parseInt(c.id, 10) === idNum) || null;
+    const nomCamp = camp ? camp.nombre_campana : `Campaña #${idNum}`;
+    const pendCamp = camp ? parseInt(camp.pendientes || 0, 10) : 0;
+    const sedeObj = obtenerSedeActualObj();
+    const limSede = sedeObj ? parseInt(sedeObj.limite_diario_mensajes || 250, 10) : 250;
+    const dispSede = sedeObj ? parseInt(sedeObj.disponibles_hoy || 0, 10) : 0;
+    const cadSeg = sedeObj ? ((parseInt(sedeObj.cadencia_ms || 1000, 10)) / 1000).toFixed(1) : '1.0';
+
+    let confirmado = false;
+    if (typeof Swal !== 'undefined') {
+        const resSwal = await Swal.fire({
+            title: '¿Reanudar difusión pausada?',
+            html: `
+                <div class="text-start small">
+                    <p class="mb-2">Se retomará el envío de <strong>"${escapeHtml(nomCamp)}"</strong> sobre su cola intacta de <strong>${pendCamp} destinatario(s) PENDIENTE</strong>:</p>
+                    <div class="p-2 px-3 rounded border bg-light">
+                        <div><i class="fa-solid fa-gauge-high text-primary me-1"></i>Cupo disponible hoy en sede: <strong>${dispSede} / ${limSede} msgs</strong></div>
+                        <div class="mt-1"><i class="fa-solid fa-stopwatch text-success me-1"></i>Cadencia segura de despacho: <strong>${escapeHtml(cadSeg)}s / msg</strong></div>
+                    </div>
+                </div>
+            `,
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonColor: '#16A34A',
+            cancelButtonColor: '#64748B',
+            confirmButtonText: '<i class="fa-solid fa-play me-1"></i>Sí, Reanudar Envío',
+            cancelButtonText: 'Cancelar',
+            reverseButtons: true
+        });
+        confirmado = !!resSwal.isConfirmed;
+    } else {
+        confirmado = await mostrarDialogoStarfi({
+            badge: 'REANUDAR DIFUSIÓN',
+            badgeColor: '#16A34A',
+            title: `¿Reanudar "${nomCamp}"?`,
+            icon: 'fa-solid fa-play',
+            confirmText: 'Sí, Reanudar Envío',
+            confirmColor: '#16A34A',
+            cancelText: 'Cancelar',
+            bodyHtml: `<p class="mb-0">Se retomará la cola PENDIENTE respetando el límite diario y la cadencia de la sede.</p>`
+        });
+    }
+
+    if (!confirmado) return;
+
+    const lockKey = `ot3_resume_${idNum}`;
+    if (!lockSprint3Btn(lockKey, btnEl, '<i class="fa-solid fa-spinner fa-spin"></i>')) return;
+
+    try {
+        const fd = new FormData();
+        fd.append('action', 'resume_paused_campaign');
+        fd.append('id_campana', idNum);
+
+        const resp = await fetch('back_campanas.php', { method: 'POST', body: fd });
+        const data = await resp.json();
+
+        if (!data || data.status !== 'success') {
+            mostrarToastStarfi((data && data.message) || 'No fue posible reanudar la campaña.', 'danger');
+            return;
+        }
+
+        const cola = Array.isArray(data.cola_envio) ? data.cola_envio : [];
+        if (cola.length === 0) {
+            if (typeof Swal !== 'undefined') {
+                await Swal.fire({
+                    title: 'Campaña Reactivada en Piloto Automático',
+                    text: data.message || 'El límite diario de mensajes de hoy ya fue alcanzado. El despacho continuará automáticamente en la siguiente jornada.',
+                    icon: 'info',
+                    confirmButtonColor: '#0284C7'
+                });
+            } else {
+                mostrarToastStarfi(data.message || 'Campaña reactivada para la siguiente jornada.', 'info');
+            }
+            await recargarEcosistema();
+            return;
+        }
+
+        unlockSprint3Btn(lockKey, btnEl);
+        await procesarColaDeEnvio(idNum, cola, parseInt(data.cadencia_ms || 1000, 10), data.template_language || 'es');
+        return;
+    } catch (e) {
+        console.error(e);
+        mostrarToastStarfi('Error de conexión al reanudar la campaña.', 'danger');
+    } finally {
+        unlockSprint3Btn(lockKey, btnEl);
+    }
+}
+
+async function anularCampanaActiva(idCampana, btnEl = null) {
+    const idNum = parseInt(idCampana, 10) || 0;
+    if (idNum <= 0) return;
+
+    const camp = ECO_STATE.campanas.find(c => parseInt(c.id, 10) === idNum) || null;
+    const nomCamp = camp ? camp.nombre_campana : `Campaña #${idNum}`;
+    const pendCamp = camp ? parseInt(camp.pendientes || 0, 10) : 0;
+    const envCamp = camp ? parseInt(camp.enviados || 0, 10) : 0;
+
+    let motivoAnulacion = '';
+
+    if (typeof Swal !== 'undefined') {
+        const resSwal = await Swal.fire({
+            title: 'Anular Difusión Definitivamente',
+            html: `
+                <div class="text-start small mb-2">
+                    <p class="mb-2">Está por anular la campaña <strong>"${escapeHtml(nomCamp)}"</strong>:</p>
+                    <ul class="mb-2 ps-3 text-secondary">
+                        <li>Los <strong>${pendCamp} destinatario(s)</strong> en <code>PENDIENTE</code> / <code>PROCESANDO</code> (sin <code>wamid</code>) pasarán a <code>CANCELADO</code> con costo <strong>$0.0000 USD</strong>.</li>
+                        <li>Se conservarán en auditoría los <strong>${envCamp} mensaje(s)</strong> ya enviados y se liberará de inmediato el cupo diario restante de la sede.</li>
+                    </ul>
+                </div>
+            `,
+            icon: 'error',
+            input: 'textarea',
+            inputLabel: 'Motivo obligatorio de anulación (para auditoría) *',
+            inputPlaceholder: 'Indique el motivo de anulación (ej: ajuste de promoción, error en audiencia o cambio comercial)...',
+            inputAttributes: {
+                autocomplete: 'off',
+                maxlength: '280',
+                rows: '3',
+                'aria-label': 'Motivo obligatorio de anulación'
+            },
+            showCancelButton: true,
+            confirmButtonColor: '#DC2626',
+            cancelButtonColor: '#64748B',
+            confirmButtonText: '<i class="fa-solid fa-ban me-1"></i>Confirmar Anulación',
+            cancelButtonText: 'Cancelar',
+            reverseButtons: true,
+            preConfirm: (val) => {
+                const limpio = String(val || '').trim();
+                if (limpio.length < 4) {
+                    Swal.showValidationMessage('Debe ingresar un motivo obligatorio de al menos 4 caracteres.');
+                    return false;
+                }
+                return limpio;
+            }
+        });
+        if (!resSwal.isConfirmed || !resSwal.value) return;
+        motivoAnulacion = String(resSwal.value).trim();
+    } else {
+        const okFallback = await mostrarDialogoStarfi({
+            badge: 'ANULAR CAMPAÑA',
+            badgeColor: '#DC2626',
+            title: `Anular "${nomCamp}"`,
+            icon: 'fa-solid fa-ban',
+            confirmText: 'Confirmar Anulación',
+            confirmColor: '#DC2626',
+            cancelText: 'Volver',
+            bodyHtml: `
+                <p class="small mb-2">Los destinatarios pendientes pasarán a <strong>CANCELADO ($0.0000 USD)</strong> liberando la cuota diaria.</p>
+                <label class="form-label small fw-bold">Motivo obligatorio de anulación *</label>
+                <textarea id="txtFallbackMotivoAnulacion" autocomplete="off" class="form-control form-control-sm" rows="2" placeholder="Mínimo 4 caracteres..."></textarea>
+            `
+        });
+        if (!okFallback) return;
+        motivoAnulacion = String(document.getElementById('txtFallbackMotivoAnulacion')?.value || '').trim();
+        if (motivoAnulacion.length < 4) {
+            mostrarToastStarfi('Debe ingresar un motivo obligatorio (mínimo 4 caracteres) para anular la campaña.', 'danger');
+            return;
+        }
+    }
+
+    const lockKey = `ot3_cancel_${idNum}`;
+    if (!lockSprint3Btn(lockKey, btnEl, '<i class="fa-solid fa-spinner fa-spin"></i>')) return;
+
+    if (parseInt(ECO_STATE.campanaActivaEnCola || 0, 10) === idNum) {
+        ECO_STATE.detenerSolicitado = true;
+    }
+
+    try {
+        const fd = new FormData();
+        fd.append('action', 'cancel_active_campaign');
+        fd.append('id_campana', idNum);
+        fd.append('motivo_anulacion', motivoAnulacion);
+
+        const resp = await fetch('back_campanas.php', { method: 'POST', body: fd });
+        const data = await resp.json();
+
+        if (data && data.status === 'success') {
+            if (typeof Swal !== 'undefined') {
+                await Swal.fire({
+                    title: 'Campaña Anulada y Cuota Liberada',
+                    html: `
+                        <div class="text-start small">
+                            <p class="mb-2">${escapeHtml(data.message || 'Campaña anulada correctamente.')}</p>
+                            <div class="p-2 px-3 rounded border bg-light">
+                                <div><strong>Destinatarios cancelados ($0.0000):</strong> ${parseInt(data.destinatarios_cancelados || 0, 10)}</div>
+                                <div><strong>Enviados reales contabilizados:</strong> ${parseInt(data.enviados_reales || 0, 10)} ($${parseFloat(data.costo_real_usd || 0).toFixed(4)} USD)</div>
+                                <div><strong>Cupo diario libre en sede hoy:</strong> ${parseInt(data.cuota_diaria_disponible_sede || 0, 10)} / ${parseInt(data.limite_diario_sede || 0, 10)} msgs</div>
+                            </div>
+                        </div>
+                    `,
+                    icon: 'success',
+                    confirmButtonColor: '#0F172A'
+                });
+            } else {
+                mostrarToastStarfi(data.message || 'Campaña anulada correctamente.', 'info');
+            }
+            await recargarEcosistema();
+        } else {
+            mostrarToastStarfi((data && data.message) || 'No fue posible anular la campaña.', 'danger');
+        }
+    } catch (e) {
+        console.error(e);
+        mostrarToastStarfi('Error de conexión al anular la campaña.', 'danger');
+    } finally {
+        unlockSprint3Btn(lockKey, btnEl);
+    }
 }
 
 // =========================================================================
@@ -2470,10 +2801,14 @@ function renderizarTablaCampanas() {
     const ctrlPag = document.getElementById('controlesPaginacionCampanas');
     const filtroHist = ECO_STATE.filtroHistorial || 'TODAS';
     const campanasFiltradas = ECO_STATE.campanas.filter(c => {
+        const est = String(c.estado || '').toUpperCase();
+        const pendCount = parseInt(c.pendientes || 0, 10);
         if (filtroHist === 'TODAS') return true;
-        if (filtroHist === 'PENDIENTE_APROBACION') return c.estado === 'PENDIENTE_APROBACION';
-        if (filtroHist === 'EN_CURSO') return parseInt(c.pendientes || 0, 10) > 0 && c.estado !== 'PENDIENTE_APROBACION' && c.estado !== 'CANCELADA';
-        if (filtroHist === 'COMPLETADA') return parseInt(c.pendientes || 0, 10) === 0 && c.estado !== 'PENDIENTE_APROBACION' && c.estado !== 'CANCELADA';
+        if (filtroHist === 'PENDIENTE_APROBACION') return est === 'PENDIENTE_APROBACION';
+        if (filtroHist === 'PAUSADA_MANUAL') return est === 'PAUSADA_MANUAL';
+        if (filtroHist === 'ANULADA') return est === 'ANULADA' || est === 'CANCELADA';
+        if (filtroHist === 'EN_CURSO') return pendCount > 0 && !['PENDIENTE_APROBACION', 'PAUSADA_MANUAL', 'ANULADA', 'CANCELADA'].includes(est);
+        if (filtroHist === 'COMPLETADA') return pendCount === 0 && !['PENDIENTE_APROBACION', 'PAUSADA_MANUAL', 'ANULADA', 'CANCELADA'].includes(est);
         return true;
     });
 
@@ -2543,6 +2878,7 @@ function renderizarTablaCampanas() {
         const lei = parseInt(c.leidos || 0, 10);
         const resp = parseInt(c.respondidos || 0, 10);
         const fal = parseInt(c.fallidos || 0, 10);
+        const canc = parseInt(c.cancelados || 0, 10);
         const pctExito = total > 0 ? Math.round((env / total) * 100) : 0;
         const pctFallido = total > 0 ? Math.round((fal / total) * 100) : 0;
         const costoUnit = parseFloat(c.costo_unitario_usd || 0.07);
@@ -2553,13 +2889,33 @@ function renderizarTablaCampanas() {
         const piloto = parseInt(c.piloto_automatico ?? 1, 10) === 1;
         const horaProg12 = formatearHora12h(c.hora_programada || '09:00');
         const esPendienteAprob = (c.estado === 'PENDIENTE_APROBACION');
+        const esAnulada = (c.estado === 'ANULADA');
         const esCancelada = (c.estado === 'CANCELADA');
+        const esPausadaManual = (c.estado === 'PAUSADA_MANUAL');
         const esPausadaPago = (c.estado === 'PAUSADA_FALLO_PAGO');
         const esSuspendidaMora = (c.estado === 'SUSPENDIDA_POR_MORA');
+        const esPausadaCuota = (c.estado === 'PAUSADA_CUOTA_DIARIA');
 
         let badgeEstado = `<span class="badge bg-success-subtle text-success border border-success-subtle"><i class="fa-solid fa-circle-check me-1"></i>Completada</span>`;
-        if (esCancelada) {
+        if (esAnulada) {
+            const motSafe = escapeHtml(c.motivo_anulacion || 'Anulada por el operador');
+            badgeEstado = `
+                <span class="badge bg-danger text-white" title="Motivo: ${motSafe}">
+                    <i class="fa-solid fa-ban me-1"></i>Anulada
+                </span>
+                <div class="text-danger mt-1 text-truncate mx-auto" style="font-size:0.65rem; max-width:140px;" title="Motivo: ${motSafe}">
+                    ${canc > 0 ? `${canc} cancelados ($0)` : motSafe}
+                </div>
+            `;
+        } else if (esCancelada) {
             badgeEstado = `<span class="badge bg-danger-subtle text-danger border border-danger-subtle">Cancelada</span>`;
+        } else if (esPausadaManual) {
+            badgeEstado = `
+                <span class="badge bg-warning text-dark border border-warning" title="Difusión pausada manualmente conservando la cola PENDIENTE">
+                    <i class="fa-solid fa-circle-pause me-1"></i>Pausada Manual
+                </span>
+                <div class="text-warning-emphasis fw-semibold mt-1" style="font-size:0.66rem;">${pend} pend. intactos</div>
+            `;
         } else if (esPausadaPago) {
             badgeEstado = `
                 <span class="badge bg-danger text-white" title="Meta Cloud API Error 131042: Business eligibility payment issue">
@@ -2605,23 +2961,38 @@ function renderizarTablaCampanas() {
                 <button type="button" class="btn btn-outline-warning text-dark camp-action-icon-btn" data-tooltip="Editar cuota diaria, tandas, audiencia o mensaje" aria-label="Editar campaña" onclick="abrirModalEditarCampana(${c.id})">
                     <i class="fa-solid fa-pen-to-square"></i>
                 </button>
-                <button type="button" class="btn btn-outline-danger camp-action-icon-btn" data-tooltip="Cancelar campaña" aria-label="Cancelar campaña" onclick="cancelarCampanaPendiente(${c.id})">
-                    <i class="fa-solid fa-xmark"></i>
+                <button type="button" class="btn btn-outline-danger camp-action-icon-btn" data-tooltip="Anular campaña (con motivo obligatorio)" aria-label="Anular campaña" onclick="anularCampanaActiva(${c.id}, this)">
+                    <i class="fa-solid fa-ban"></i>
                 </button>
             `;
-        } else if (!esCancelada && pend > 0) {
+        } else if (esPausadaManual || esPausadaPago || esPausadaCuota) {
             botonesAccion = `
-                <button type="button" class="btn btn-warning camp-action-icon-btn" data-tooltip="Ejecutar tanda diaria pendiente ahora" aria-label="Ejecutar tanda diaria pendiente ahora" onclick="reanudarCampanaPendiente(${c.id})">
+                <button type="button" class="btn btn-success camp-action-icon-btn" data-tooltip="Reanudar difusión pausada respetando cuota y cadencia" aria-label="Reanudar difusión" onclick="reanudarCampanaPausada(${c.id}, this)">
                     <i class="fa-solid fa-play"></i>
+                </button>
+                <button type="button" class="btn btn-outline-danger camp-action-icon-btn" data-tooltip="Anular difusión y liberar cuota diaria ($0.0000 en pendientes)" aria-label="Anular difusión" onclick="anularCampanaActiva(${c.id}, this)">
+                    <i class="fa-solid fa-ban"></i>
                 </button>
                 <button type="button" class="btn btn-outline-warning text-dark camp-action-icon-btn" data-tooltip="Editar cuota diaria, tandas o pendientes" aria-label="Editar campaña" onclick="abrirModalEditarCampana(${c.id})">
                     <i class="fa-solid fa-pen-to-square"></i>
                 </button>
-                <button type="button" class="btn ${piloto ? 'btn-outline-info' : 'btn-outline-secondary'} camp-action-icon-btn" data-tooltip="${piloto ? 'Piloto Automático Activo (clic para pausar)' : 'Piloto Automático Pausado (clic para activar)'}" aria-label="Alternar Piloto Automático" onclick="togglePilotoAutomaticoCampana(${c.id}, ${!piloto})">
+            `;
+        } else if (!esCancelada && !esAnulada && pend > 0) {
+            botonesAccion = `
+                <button type="button" class="btn btn-outline-warning text-dark camp-action-icon-btn" data-tooltip="Pausar difusión en vivo conservando cola PENDIENTE" aria-label="Pausar difusión" onclick="pausarCampanaActiva(${c.id}, this)">
+                    <i class="fa-solid fa-pause"></i>
+                </button>
+                <button type="button" class="btn btn-warning camp-action-icon-btn" data-tooltip="Reanudar / Despachar tanda diaria disponible ahora" aria-label="Despachar tanda diaria" onclick="reanudarCampanaPausada(${c.id}, this)">
+                    <i class="fa-solid fa-play"></i>
+                </button>
+                <button type="button" class="btn btn-outline-danger camp-action-icon-btn" data-tooltip="Anular difusión activa (motivo obligatorio y liberar cuota)" aria-label="Anular difusión activa" onclick="anularCampanaActiva(${c.id}, this)">
+                    <i class="fa-solid fa-ban"></i>
+                </button>
+                <button type="button" class="btn ${piloto ? 'btn-outline-info' : 'btn-outline-secondary'} camp-action-icon-btn" data-tooltip="${piloto ? 'Piloto Automático Activo (clic para desactivar)' : 'Piloto Automático Inactivo (clic para activar)'}" aria-label="Alternar Piloto Automático" onclick="togglePilotoAutomaticoCampana(${c.id}, ${!piloto})">
                     <i class="fa-solid fa-robot"></i>
                 </button>
             `;
-        } else if (!esCancelada) {
+        } else if (!esCancelada && !esAnulada) {
             const tooltipRetry = fal > 0 ? `Reintentar fallidos (${fal})` : 'Reenviar o cambiar flyer';
             const badgeDot = fal > 0 ? `<span class="camp-action-badge-dot">${fal}</span>` : '';
             botonesAccion = `
@@ -2736,6 +3107,28 @@ async function verDetalleDestinatariosCampana(idCampana) {
         if (elRes) elRes.innerHTML = `${totalRes} <small class="text-success fw-semibold" style="font-size:0.7rem;">(${pctRes}%)</small>`;
         if (elFal) elFal.innerHTML = `${totalFal}`;
         if (elCos) elCos.innerHTML = `$${costoRealModal} <small class="text-muted fw-normal d-block" style="font-size:0.65rem;">Est: $${costoEstModal}</small>`;
+
+        const bannerAnul = document.getElementById('detBannerAnulacionModal');
+        if (bannerAnul) {
+            const estMdl = String(camp.estado || '').toUpperCase();
+            const cancMdl = (ECO_STATE.destinatariosModalCache || []).filter(x => x.estado_envio === 'CANCELADO').length;
+            if (estMdl === 'ANULADA') {
+                bannerAnul.className = 'alert alert-danger py-2 px-3 small mb-3';
+                bannerAnul.innerHTML = `
+                    <div class="fw-bold"><i class="fa-solid fa-ban me-1"></i>Campaña Anulada (<code>ANULADA</code>) — ${cancMdl} destinatario(s) cancelados con costo <code>$0.0000 USD</code></div>
+                    <div><strong>Motivo registrado:</strong> ${escapeHtml(camp.motivo_anulacion || 'No especificado')}${camp.fecha_anulacion ? ` · <span class="text-muted">${escapeHtml(camp.fecha_anulacion)}</span>` : ''}</div>
+                `;
+            } else if (estMdl === 'PAUSADA_MANUAL') {
+                bannerAnul.className = 'alert alert-warning py-2 px-3 small mb-3';
+                bannerAnul.innerHTML = `
+                    <div class="fw-bold"><i class="fa-solid fa-circle-pause me-1"></i>Campaña en Pausa Manual (<code>PAUSADA_MANUAL</code>)</div>
+                    <div>Los <strong>${parseInt(camp.pendientes || 0, 10)} destinatario(s)</strong> en estado <code>PENDIENTE</code> se conservan intactos listos para reanudar${camp.fecha_pausa ? ` (pausada el ${escapeHtml(camp.fecha_pausa)})` : ''}.</div>
+                `;
+            } else {
+                bannerAnul.className = 'd-none mb-3';
+                bannerAnul.innerHTML = '';
+            }
+        }
 
         const inpBuscarModal = document.getElementById('detInputBuscarModal');
         if (inpBuscarModal) inpBuscarModal.value = '';
@@ -2884,6 +3277,8 @@ function renderizarTablaDestinatariosModalPaginada() {
             badge = `<span class="badge bg-light text-dark border">ENVIADO</span>`;
         } else if (d.estado_envio === 'FALLIDO') {
             badge = `<span class="badge bg-danger" title="${escapeHtml(d.error_detalle || '')}">FALLIDO</span>`;
+        } else if (d.estado_envio === 'CANCELADO') {
+            badge = `<span class="badge bg-dark text-white" title="${escapeHtml(d.error_detalle || 'Cancelado sin cargo ($0.0000 USD)')}"><i class="fa-solid fa-ban me-1"></i>CANCELADO ($0)</span>`;
         } else if (d.estado_envio === 'OMITIDO_ANTIFATIGA') {
             badge = `<span class="badge bg-warning text-dark" title="${escapeHtml(d.error_detalle || '')}"><i class="fa-solid fa-shield-heart me-1"></i>ANTI-FATIGA 24H</span>`;
         }

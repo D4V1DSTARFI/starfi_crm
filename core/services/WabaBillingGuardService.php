@@ -575,7 +575,7 @@ class WabaBillingGuardService {
                     while ($rC && ($rc = $rC->fetch_assoc())) {
                         $cid = intval($rc['id']);
                         $estActual = strtoupper(trim((string)($rc['estado'] ?? '')));
-                        if (!in_array($estActual, ['CANCELADA', 'COMPLETADA', 'PENDIENTE_APROBACION'], true)) {
+                        if (!in_array($estActual, ['ANULADA', 'CANCELADA', 'PAUSADA_MANUAL', 'COMPLETADA', 'PENDIENTE_APROBACION'], true)) {
                             $pausedIds[] = $cid;
                         }
                     }

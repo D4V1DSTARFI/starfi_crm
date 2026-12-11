@@ -1081,10 +1081,16 @@ $puede_ver_manual_campanas = ($es_master_manual || $rol_agente === 'ADMINISTRADO
                                     </div>
                                     <div id="logConsolaEnvio" class="font-monospace small text-white-50 mb-2"
                                         style="max-height: 120px; overflow-y: auto; font-size: 0.72rem;"></div>
-                                    <button type="button" id="btnDetenerCola" class="btn btn-danger btn-sm fw-bold w-100 d-none"
-                                        onclick="detenerColaEnvio()">
-                                        <i class="fa-solid fa-stop me-1"></i>Pausar Envío de Tanda
-                                    </button>
+                                    <div class="d-flex gap-2">
+                                        <button type="button" id="btnDetenerCola" class="btn btn-warning text-dark btn-sm fw-bold flex-grow-1 d-none"
+                                            onclick="detenerColaEnvio(this)">
+                                            <i class="fa-solid fa-pause me-1"></i>Pausar Envío en Vivo
+                                        </button>
+                                        <button type="button" id="btnAnularColaViva" class="btn btn-danger btn-sm fw-bold d-none"
+                                            onclick="anularColaEnvioActiva(this)">
+                                            <i class="fa-solid fa-ban me-1"></i>Anular
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1103,11 +1109,13 @@ $puede_ver_manual_campanas = ($es_master_manual || $rol_agente === 'ADMINISTRADO
                                         entregados, leídos y respondidos</small>
                                 </div>
                                 <div class="d-flex align-items-center gap-2">
-                                    <div class="btn-group btn-group-sm" role="group">
+                                    <div class="btn-group btn-group-sm flex-wrap" role="group">
                                         <button type="button" class="btn btn-outline-dark active" onclick="filtrarHistorialCampanas('TODAS', this)">Todas</button>
                                         <button type="button" class="btn btn-outline-warning text-dark" onclick="filtrarHistorialCampanas('PENDIENTE_APROBACION', this)">Por Aprobar</button>
                                         <button type="button" class="btn btn-outline-info text-dark" onclick="filtrarHistorialCampanas('EN_CURSO', this)">En Curso</button>
+                                        <button type="button" class="btn btn-outline-secondary" onclick="filtrarHistorialCampanas('PAUSADA_MANUAL', this)">Pausadas</button>
                                         <button type="button" class="btn btn-outline-success" onclick="filtrarHistorialCampanas('COMPLETADA', this)">Completadas</button>
+                                        <button type="button" class="btn btn-outline-danger" onclick="filtrarHistorialCampanas('ANULADA', this)">Anuladas</button>
                                     </div>
                                     <span class="badge bg-light text-dark border" id="badgeTotalCampanas">0 campañas</span>
                                 </div>
@@ -1154,9 +1162,9 @@ $puede_ver_manual_campanas = ($es_master_manual || $rol_agente === 'ADMINISTRADO
     require __DIR__ . '/modals_campanas.php';
     ?>
 
-    <script src="../../assets/js/bootstrap.bundle.min.js"></script>
-    <script src="../../assets/js/sweetalert2.all.min.js"></script>
-    <script src="funciones_campanas.js?v=<?= time() ?>"></script>
+    <script src="../../assets/js/bootstrap.bundle.min.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/bootstrap.bundle.min.js') ?: 1 ?>"></script>
+    <script src="../../assets/js/sweetalert2.all.min.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/sweetalert2.all.min.js') ?: 1 ?>"></script>
+    <script src="funciones_campanas.js?v=<?= @filemtime(__DIR__ . '/funciones_campanas.js') ?: 1 ?>"></script>
 </body>
 
 </html>

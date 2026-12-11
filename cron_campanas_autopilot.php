@@ -258,6 +258,13 @@ function recalcularCampanaCron($con, $id_campana) {
         $stmtSync->close();
     }
 
+    $hasCancelColCron = false;
+    $rCancCron = @$con->query('SHOW COLUMNS FROM `campanas_difusion` LIKE \'cancelados\'');
+    if ($rCancCron && $rCancCron->num_rows > 0) {
+        $hasCancelColCron = true;
+    }
+    $setCancCronSql = $hasCancelColCron ? ",\n             c.cancelados = agg.canc" : '';
+
     $stmtAgg = $con->prepare(
         'UPDATE campanas_difusion c
          INNER JOIN (
@@ -269,6 +276,7 @@ function recalcularCampanaCron($con, $id_campana) {
                     COALESCE(SUM(fecha_lectura IS NOT NULL OR estado_envio IN (\'LEIDO\',\'RESPONDIDO\')), 0) AS lei,
                     COALESCE(SUM(respondido = 1), 0) AS resp,
                     COALESCE(SUM(estado_envio = \'FALLIDO\'), 0) AS fall,
+                    COALESCE(SUM(estado_envio = \'CANCELADO\'), 0) AS canc,
                     IFNULL(SUM(CASE WHEN estado_envio IN (\'ENVIADO\',\'ENTREGADO\',\'LEIDO\',\'RESPONDIDO\') THEN costo_usd ELSE 0 END), 0) AS costo_real
              FROM campanas_difusion_destinatarios
              WHERE id_campana = ?
@@ -280,7 +288,7 @@ function recalcularCampanaCron($con, $id_campana) {
              c.entregados = agg.ent,
              c.leidos = agg.lei,
              c.respondidos = agg.resp,
-             c.fallidos = agg.fall,
+             c.fallidos = agg.fall' . $setCancCronSql . ',
              c.costo_real_usd = agg.costo_real
          WHERE c.id = ?'
     );
@@ -293,13 +301,15 @@ function recalcularCampanaCron($con, $id_campana) {
     }
 }
 
-// Liberar filas atascadas en PROCESANDO por más de 3 minutos sin wamid
+// Liberar filas atascadas en PROCESANDO por más de 3 minutos sin wamid (excluyendo campañas anuladas/canceladas)
 $stmtStuck = $con->prepare(
-    'UPDATE campanas_difusion_destinatarios
-     SET estado_envio = \'PENDIENTE\'
-     WHERE estado_envio = \'PROCESANDO\'
-       AND (id_mensaje_meta IS NULL OR id_mensaje_meta = \'\')
-       AND fecha_envio < DATE_SUB(NOW(), INTERVAL 3 MINUTE)'
+    'UPDATE campanas_difusion_destinatarios d
+     INNER JOIN campanas_difusion c ON c.id = d.id_campana
+     SET d.estado_envio = \'PENDIENTE\'
+     WHERE d.estado_envio = \'PROCESANDO\'
+       AND (d.id_mensaje_meta IS NULL OR d.id_mensaje_meta = \'\')
+       AND d.fecha_envio < DATE_SUB(NOW(), INTERVAL 3 MINUTE)
+       AND c.estado NOT IN (\'ANULADA\', \'CANCELADA\')'
 );
 if ($stmtStuck) {
     @$stmtStuck->execute();
@@ -313,7 +323,7 @@ $stmtCamps = $con->prepare(
        AND c.aprobado_por IS NOT NULL
        AND c.pendientes > 0
        AND IFNULL(c.hora_programada, \'00:00:00\') <= CURTIME()
-       AND c.estado NOT IN (\'PENDIENTE_APROBACION\', \'CANCELADA\', \'COMPLETADA\', \'TOPE_PRESUPUESTO\', \'PAUSADA_FALLO_PAGO\', \'SUSPENDIDA_POR_MORA\')
+       AND c.estado NOT IN (\'PENDIENTE_APROBACION\', \'PAUSADA_MANUAL\', \'ANULADA\', \'CANCELADA\', \'COMPLETADA\', \'TOPE_PRESUPUESTO\', \'PAUSADA_FALLO_PAGO\', \'SUSPENDIDA_POR_MORA\')
        AND NOT EXISTS (
            SELECT 1 FROM campanas_difusion_destinatarios d_act
            WHERE d_act.id_campana = c.id
@@ -361,6 +371,7 @@ foreach ($campanas_pendientes as $camp) {
     // Obtener configuración de flujo diario de la sede
     $lim_sede = 250;
     $cad_ms = 1000;
+    $has_explicit_sede_quota = false;
     $stmtQ = $con->prepare('SELECT limite_diario_mensajes, cadencia_ms FROM campanas_cuotas_sede WHERE id_sede = ? LIMIT 1');
     if ($stmtQ) {
         $stmtQ->bind_param('i', $id_sede);
@@ -369,13 +380,14 @@ foreach ($campanas_pendientes as $camp) {
             if ($resQ && ($rq = $resQ->fetch_assoc())) {
                 $lim_sede = max(1, intval($rq['limite_diario_mensajes']));
                 $cad_ms = max(250, intval($rq['cadencia_ms']));
+                $has_explicit_sede_quota = true;
             }
         }
         $stmtQ->close();
     }
 
     $cuota_camp = max(1, intval($camp['cuota_diaria_programada'] ?: $lim_sede));
-    if ($cuota_camp > $lim_sede) {
+    if (!$has_explicit_sede_quota && $cuota_camp > $lim_sede) {
         $lim_sede = $cuota_camp;
     }
     $tope_hoy = min($lim_sede, $cuota_camp);
@@ -467,19 +479,45 @@ foreach ($campanas_pendientes as $camp) {
 
     $enviados_tanda = 0;
     $omitidos_antifatiga = 0;
+    $pausada_fallo_pago_tanda = false;
+    $detenida_en_caliente_estado = '';
     $camp_cat = strtoupper(trim((string)($camp['categoria_meta'] ?? ($camp['template_category'] ?? 'MARKETING')))) ?: 'MARKETING';
 
     foreach ($lote_dest as $dest) {
+        // [OT 3/5] Validación en caliente antes de cada envío individual para frenar en el acto ante PAUSADA_MANUAL o ANULADA
+        $estHotLoop = '';
+        $stmtHot = $con->prepare('SELECT estado FROM campanas_difusion WHERE id = ? LIMIT 1');
+        if ($stmtHot) {
+            $stmtHot->bind_param('i', $id_campana);
+            if (@$stmtHot->execute()) {
+                $resHot = $stmtHot->get_result();
+                if ($resHot && ($rwHot = $resHot->fetch_assoc())) {
+                    $estHotLoop = strtoupper(trim((string)($rwHot['estado'] ?? '')));
+                }
+            }
+            $stmtHot->close();
+        }
+        if (in_array($estHotLoop, ['PAUSADA_MANUAL', 'ANULADA', 'CANCELADA', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA', 'TOPE_PRESUPUESTO'], true)) {
+            $detenida_en_caliente_estado = $estHotLoop;
+            echo " - [FRENO EN CALIENTE] Campaña #{$id_campana} cambió a {$estHotLoop}; abortando resto de la tanda inmediatamente.\n";
+            break;
+        }
+
         $id_dest = intval($dest['id']);
         $telefono_limpio = normalizeVePhoneCron($dest['telefono']);
         $template_name = trim((string)($camp['template_name'] ?: 'starfi_difusion_directa'));
 
-        // Reclamo atómico de la fila para evitar colisiones con navegador u otro cron
+        // Reclamo atómico de la fila verificando simultáneamente que la campaña siga activa
         $claimed = false;
         $stmtClaim = $con->prepare(
-            'UPDATE campanas_difusion_destinatarios
-             SET estado_envio = \'PROCESANDO\', fecha_envio = NOW()
-             WHERE id = ? AND id_campana = ? AND estado_envio = \'PENDIENTE\' AND (id_mensaje_meta IS NULL OR id_mensaje_meta = \'\')'
+            'UPDATE campanas_difusion_destinatarios d
+             INNER JOIN campanas_difusion c ON c.id = d.id_campana
+             SET d.estado_envio = \'PROCESANDO\', d.fecha_envio = NOW()
+             WHERE d.id = ?
+               AND d.id_campana = ?
+               AND d.estado_envio = \'PENDIENTE\'
+               AND (d.id_mensaje_meta IS NULL OR d.id_mensaje_meta = \'\')
+               AND c.estado NOT IN (\'PAUSADA_MANUAL\', \'ANULADA\', \'CANCELADA\', \'PAUSADA_FALLO_PAGO\', \'SUSPENDIDA_POR_MORA\', \'PENDIENTE_APROBACION\')'
         );
         if ($stmtClaim) {
             $stmtClaim->bind_param('ii', $id_dest, $id_campana);
@@ -914,13 +952,15 @@ foreach ($campanas_pendientes as $camp) {
     recalcularCampanaCron($con, $id_campana);
 
     $pend = 0;
-    $stmtPend = $con->prepare('SELECT pendientes FROM campanas_difusion WHERE id = ? LIMIT 1');
+    $est_post_tanda = '';
+    $stmtPend = $con->prepare('SELECT pendientes, estado FROM campanas_difusion WHERE id = ? LIMIT 1');
     if ($stmtPend) {
         $stmtPend->bind_param('i', $id_campana);
         if (@$stmtPend->execute()) {
             $resPend = $stmtPend->get_result();
             if ($resPend && ($rp = $resPend->fetch_assoc())) {
                 $pend = intval($rp['pendientes']);
+                $est_post_tanda = strtoupper(trim((string)($rp['estado'] ?? '')));
             }
         }
         $stmtPend->close();
@@ -928,10 +968,19 @@ foreach ($campanas_pendientes as $camp) {
 
     if ($pausada_fallo_pago_tanda) {
         $nuevo_est = 'PAUSADA_FALLO_PAGO';
+    } elseif (in_array($est_post_tanda, ['PAUSADA_MANUAL', 'ANULADA', 'CANCELADA', 'PAUSADA_FALLO_PAGO', 'SUSPENDIDA_POR_MORA', 'TOPE_PRESUPUESTO'], true)) {
+        $nuevo_est = $est_post_tanda;
+    } elseif ($detenida_en_caliente_estado !== '') {
+        $nuevo_est = $detenida_en_caliente_estado;
     } else {
         $nuevo_est = ($pend > 0) ? 'PILOTO_AUTOMATICO' : 'COMPLETADA';
     }
-    $stmtFinCamp = $con->prepare('UPDATE campanas_difusion SET estado = ?, fecha_fin = NOW() WHERE id = ?');
+
+    if (in_array($nuevo_est, ['COMPLETADA', 'ANULADA', 'CANCELADA'], true)) {
+        $stmtFinCamp = $con->prepare('UPDATE campanas_difusion SET estado = ?, fecha_fin = COALESCE(fecha_fin, NOW()) WHERE id = ?');
+    } else {
+        $stmtFinCamp = $con->prepare('UPDATE campanas_difusion SET estado = ? WHERE id = ?');
+    }
     if ($stmtFinCamp) {
         $stmtFinCamp->bind_param('si', $nuevo_est, $id_campana);
         @$stmtFinCamp->execute();
