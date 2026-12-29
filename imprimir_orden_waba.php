@@ -366,7 +366,16 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
 
         $totalRound      = round(max(0.0, $monto_total_ord), 2);
         $detPlusMargen   = $costo_meta_total + $margen_total;
-        $targetNumerator = ($totalRound > 0 && abs($detPlusMargen - $totalRound) > 0.05) ? $totalRound : $detPlusMargen;
+        $hasDivergentPdf = ($totalRound > 0 && abs($detPlusMargen - $totalRound) > 0.05);
+        if ($hasDivergentPdf && function_exists('starfi_log_exception')) {
+            starfi_log_exception('waba_ordenes', 'Divergencia > $0.05 entre cabecera monto_total y detalles WABA (PDF); aplicando reescalado proporcional', [
+                'id_orden'        => $id_orden,
+                'id_sede'         => $id_sede_orden,
+                'monto_total'     => $totalRound,
+                'det_plus_margen' => round($detPlusMargen, 4),
+            ]);
+        }
+        $targetNumerator = $hasDivergentPdf ? $totalRound : $detPlusMargen;
         $factor          = ($costo_meta_total > 0) ? ($targetNumerator / $costo_meta_total) : 1.0;
         $subtotal   = $totalRound;
         $impuesto   = 0.0;

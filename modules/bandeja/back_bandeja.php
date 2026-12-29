@@ -1436,7 +1436,7 @@ switch ($action) {
             } else {
                 $rowTokChk = null;
             }
-            $tokCandidate = trim((string)($rowTokChk['meta_token'] ?? ''));
+            $tokCandidate = starfi_resolve_meta_oauth_token($rowTokChk['meta_token'] ?? '');
             $appCandidate = trim((string)($rowTokChk['meta_app_id'] ?? ''));
             $line_has_live_meta = ($tokCandidate !== '' && $tokCandidate !== 'temp_token' && $appCandidate !== '');
 

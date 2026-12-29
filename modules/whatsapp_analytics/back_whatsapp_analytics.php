@@ -164,7 +164,7 @@ if ($action === 'get_analytics') {
         exit;
     }
 
-    $tokenToUse = (defined('META_GLOBAL_TOKEN') && META_GLOBAL_TOKEN !== '') ? META_GLOBAL_TOKEN : trim((string)($rowLinea['meta_token'] ?? ''));
+    $tokenToUse = starfi_resolve_meta_oauth_token($rowLinea['meta_token'] ?? '');
     $fecha_hasta_mas_uno = date('Y-m-d', strtotime($fecha_hasta . ' +1 day'));
 
     $fields = "pricing_analytics.start($start_ts).end($end_ts).granularity(DAILY),conversation_analytics.start($start_ts).end($end_ts).granularity(DAILY),analytics.start($start_ts).end($end_ts).granularity(DAY),message_templates";
@@ -179,7 +179,7 @@ if ($action === 'get_analytics') {
         $resp = $session_cache_snapshot[$cache_key]['resp'];
     } else {
         $resp = [];
-        if ($tokenToUse !== '') {
+        if ($tokenToUse !== '' && $tokenToUse !== 'temp_token') {
             $curl = curl_init();
             curl_setopt($curl, CURLOPT_URL, $url);
             curl_setopt($curl, CURLOPT_HTTPHEADER, ["Authorization: Bearer " . $tokenToUse, "Content-Type: application/json"]);

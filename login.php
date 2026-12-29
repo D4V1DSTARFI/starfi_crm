@@ -179,12 +179,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css">
     <style>
         body {
-            background-color: var(--bg-main);
+            background-color: var(--starfi-bg-light);
             height: 100vh;
             display: flex;
             align-items: center;
             justify-content: center;
-            font-family: var(--font-family);
+            font-family: var(--font-body);
         }
 
         .login-card {
@@ -194,7 +194,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             width: 100%;
             max-width: 400px;
             padding: 40px;
-            border: 1px solid var(--border-color);
+            border: 1px solid #E2E8F0;
         }
 
         .logo-container {
@@ -210,7 +210,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         .form-control-custom {
             width: 100%;
             padding: 12px;
-            border: 1px solid var(--border-color);
+            border: 1px solid #E2E8F0;
             border-radius: 8px;
             font-size: 0.95rem;
             background-color: #F8FAFC;
@@ -219,7 +219,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         .form-control-custom:focus {
             outline: none;
-            border-color: var(--primary);
+            border-color: var(--starfi-primary);
             background-color: #fff;
             box-shadow: 0 0 0 3px rgba(232, 91, 20, 0.1);
         }
@@ -227,7 +227,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         .login-label {
             font-weight: 600;
             font-size: 0.85rem;
-            color: var(--text-muted);
+            color: #64748B;
             margin-bottom: 5px;
             display: block;
         }
@@ -269,7 +269,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         .step-progress-item.active {
-            background-color: var(--primary);
+            background-color: var(--starfi-primary);
             color: #fff;
             box-shadow: 0 0 0 4px rgba(232, 91, 20, 0.2);
         }
@@ -331,11 +331,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <form method="POST" action="" autocomplete="off">
             <div class="mb-3">
                 <label class="login-label">Usuario / Correo</label>
-                <input type="text" name="email" class="form-control-custom" placeholder="Ingrese su usuario o correo" required>
+                <input type="text" name="email" autocomplete="off" class="form-control-custom" placeholder="Ingrese su usuario o correo" required>
             </div>
             <div class="mb-4">
                 <label class="login-label">Contraseña</label>
-                <input type="password" name="password" class="form-control-custom" placeholder="••••••••" required>
+                <input type="password" name="password" autocomplete="off" class="form-control-custom" placeholder="••••••••" required>
             </div>
             <button type="submit" class="btn btn-starfi-primary w-100 py-2 fw-bold mb-3">Ingresar al CRM</button>
             
@@ -375,27 +375,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <h6 class="fw-bold mb-3 text-muted">Paso 1: Datos Personales</h6>
                             <div class="mb-3">
                                 <label class="login-label">Nombre Completo <span class="text-danger">*</span></label>
-                                <input type="text" id="reg_nombre" class="form-control-custom"
+                                <input type="text" id="reg_nombre" autocomplete="off" class="form-control-custom"
                                     placeholder="Ej. Juan Pérez" required>
                             </div>
                             <div class="mb-3">
                                 <label class="login-label">Cédula <span class="text-danger">*</span></label>
-                                <input type="text" id="reg_cedula" class="form-control-custom"
+                                <input type="text" id="reg_cedula" autocomplete="off" class="form-control-custom"
                                     placeholder="Ej. 12345678" required>
                             </div>
                             <div class="mb-3">
                                 <label class="login-label">Dirección</label>
-                                <textarea id="reg_direccion" class="form-control-custom" rows="2"
+                                <textarea id="reg_direccion" autocomplete="off" class="form-control-custom" rows="2"
                                     placeholder="Dirección de habitación"></textarea>
                             </div>
                             <div class="mb-3">
                                 <label class="login-label">Teléfono</label>
-                                <input type="text" id="reg_telefono" class="form-control-custom"
+                                <input type="text" id="reg_telefono" autocomplete="off" class="form-control-custom"
                                     placeholder="Ej. +584120000000">
                             </div>
                             <div class="mb-3">
                                 <label class="login-label">Correo Electrónico <span class="text-danger">*</span></label>
-                                <input type="email" id="reg_correo" class="form-control-custom"
+                                <input type="email" id="reg_correo" autocomplete="off" class="form-control-custom"
                                     placeholder="Ej. juan@correo.com" required>
                             </div>
                         </div>
@@ -405,18 +405,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <h6 class="fw-bold mb-3 text-muted">Paso 2: Credenciales de Acceso</h6>
                             <div class="mb-3">
                                 <label class="login-label">Usuario <span class="text-danger">*</span></label>
-                                <input type="text" id="reg_usuario" class="form-control-custom"
+                                <input type="text" id="reg_usuario" autocomplete="off" class="form-control-custom"
                                     placeholder="Ej. juanperez" required>
                             </div>
                             <div class="mb-3">
                                 <label class="login-label">Contraseña <span class="text-danger">*</span></label>
-                                <input type="password" id="reg_contrasena" class="form-control-custom"
+                                <input type="password" id="reg_contrasena" autocomplete="off" class="form-control-custom"
                                     placeholder="••••••••" required>
                             </div>
                             <div class="mb-3">
                                 <label class="login-label">Confirmar Contraseña <span
                                         class="text-danger">*</span></label>
-                                <input type="password" id="reg_confirmar_contrasena" class="form-control-custom"
+                                <input type="password" id="reg_confirmar_contrasena" autocomplete="off" class="form-control-custom"
                                     placeholder="••••••••" required>
                             </div>
                         </div>
@@ -430,7 +430,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                             <div class="mb-3">
                                 <label class="login-label">Pregunta 1 <span class="text-danger">*</span></label>
-                                <select id="reg_pregunta_1" class="form-control-custom mb-2">
+                                <select id="reg_pregunta_1" autocomplete="off" class="form-control-custom mb-2">
                                     <option value="¿Cuál es el nombre de tu primera mascota?">¿Cuál es el nombre de tu
                                         primera mascota?</option>
                                     <option value="¿En qué ciudad nació tu madre?">¿En qué ciudad nació tu madre?
@@ -439,13 +439,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     <option value="¿Cuál es el nombre de tu primer colegio?">¿Cuál es el nombre de tu
                                         primer colegio?</option>
                                 </select>
-                                <input type="text" id="reg_respuesta_1" class="form-control-custom"
+                                <input type="text" id="reg_respuesta_1" autocomplete="off" class="form-control-custom"
                                     placeholder="Respuesta 1" required>
                             </div>
 
                             <div class="mb-3">
                                 <label class="login-label">Pregunta 2 <span class="text-danger">*</span></label>
-                                <select id="reg_pregunta_2" class="form-control-custom mb-2">
+                                <select id="reg_pregunta_2" autocomplete="off" class="form-control-custom mb-2">
                                     <option value="¿En qué ciudad nació tu madre?">¿En qué ciudad nació tu madre?
                                     </option>
                                     <option value="¿Cuál es el nombre de tu primera mascota?">¿Cuál es el nombre de tu
@@ -453,13 +453,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     <option value="¿Cuál es tu comida favorita?">¿Cuál es tu comida favorita?</option>
                                     <option value="¿Cuál es tu color favorito?">¿Cuál es tu color favorito?</option>
                                 </select>
-                                <input type="text" id="reg_respuesta_2" class="form-control-custom"
+                                <input type="text" id="reg_respuesta_2" autocomplete="off" class="form-control-custom"
                                     placeholder="Respuesta 2" required>
                             </div>
 
                             <div class="mb-3">
                                 <label class="login-label">Pregunta 3 <span class="text-danger">*</span></label>
-                                <select id="reg_pregunta_3" class="form-control-custom mb-2">
+                                <select id="reg_pregunta_3" autocomplete="off" class="form-control-custom mb-2">
                                     <option value="¿Cuál es tu comida favorita?">¿Cuál es tu comida favorita?</option>
                                     <option value="¿Cuál es el nombre de tu primera mascota?">¿Cuál es el nombre de tu
                                         primera mascota?</option>
@@ -468,7 +468,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     <option value="¿Cuál era la marca de tu primer vehículo?">¿Cuál era la marca de tu
                                         primer vehículo?</option>
                                 </select>
-                                <input type="text" id="reg_respuesta_3" class="form-control-custom"
+                                <input type="text" id="reg_respuesta_3" autocomplete="off" class="form-control-custom"
                                     placeholder="Respuesta 3" required>
                             </div>
                         </div>
@@ -513,7 +513,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <h6 class="fw-bold mb-3 text-muted">Paso 1: Identificación</h6>
                             <div class="mb-3">
                                 <label class="login-label">Cédula del Usuario <span class="text-danger">*</span></label>
-                                <input type="text" id="rec_cedula" class="form-control-custom"
+                                <input type="text" id="rec_cedula" autocomplete="off" class="form-control-custom"
                                     placeholder="Ingrese su cédula para verificar" required>
                             </div>
                         </div>
@@ -552,17 +552,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                             <div class="mb-3">
                                 <label class="login-label" id="lbl_rec_pregunta_1">Pregunta 1</label>
-                                <input type="text" id="rec_respuesta_1" class="form-control-custom"
+                                <input type="text" id="rec_respuesta_1" autocomplete="off" class="form-control-custom"
                                     placeholder="Respuesta 1" required>
                             </div>
                             <div class="mb-3">
                                 <label class="login-label" id="lbl_rec_pregunta_2">Pregunta 2</label>
-                                <input type="text" id="rec_respuesta_2" class="form-control-custom"
+                                <input type="text" id="rec_respuesta_2" autocomplete="off" class="form-control-custom"
                                     placeholder="Respuesta 2" required>
                             </div>
                             <div class="mb-3">
                                 <label class="login-label" id="lbl_rec_pregunta_3">Pregunta 3</label>
-                                <input type="text" id="rec_respuesta_3" class="form-control-custom"
+                                <input type="text" id="rec_respuesta_3" autocomplete="off" class="form-control-custom"
                                     placeholder="Respuesta 3" required>
                             </div>
                         </div>
@@ -575,7 +575,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <div class="mb-3">
                                 <label class="login-label">Código de Verificación <span
                                         class="text-danger">*</span></label>
-                                <input type="text" id="rec_codigo" class="form-control-custom text-center fw-bold"
+                                <input type="text" id="rec_codigo" autocomplete="off" class="form-control-custom text-center fw-bold"
                                     placeholder="000000" maxlength="6" required
                                     style="font-size: 1.25rem; letter-spacing: 5px;">
                             </div>
@@ -586,13 +586,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <h6 class="fw-bold mb-3 text-muted">Paso 4: Nueva Contraseña</h6>
                             <div class="mb-3">
                                 <label class="login-label">Nueva Contraseña <span class="text-danger">*</span></label>
-                                <input type="password" id="rec_contrasena" class="form-control-custom"
+                                <input type="password" id="rec_contrasena" autocomplete="off" class="form-control-custom"
                                     placeholder="••••••••" required>
                             </div>
                             <div class="mb-3">
                                 <label class="login-label">Confirmar Contraseña <span
                                         class="text-danger">*</span></label>
-                                <input type="password" id="rec_confirmar" class="form-control-custom"
+                                <input type="password" id="rec_confirmar" autocomplete="off" class="form-control-custom"
                                     placeholder="••••••••" required>
                             </div>
                         </div>

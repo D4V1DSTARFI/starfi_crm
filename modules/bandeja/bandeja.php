@@ -639,7 +639,7 @@ $nombre_agente = $agente['nombre_completo'] ?? 'Usuario';
                     if ($is_master): 
                         // Únicamente los usuarios Master ven el selector desplegable de Sedes
                     ?>
-                        <select id="filterSede" class="form-select form-select-sm mb-2" style="border-radius: 20px; padding: 6px 15px; border-color: #E2E8F0; font-size: 0.85rem; color: #475569; background-color: #F8FAFC;">
+                        <select id="filterSede" autocomplete="off" class="form-select form-select-sm mb-2" style="border-radius: 20px; padding: 6px 15px; border-color: #E2E8F0; font-size: 0.85rem; color: #475569; background-color: #F8FAFC;">
                             <option value="">Todas las Sedes</option>
                             <?php foreach ($sedes as $s): ?>
                                 <option value="<?= $s['id'] ?>"><?= htmlspecialchars($s['nombre_sede']) ?></option>
@@ -650,7 +650,7 @@ $nombre_agente = $agente['nombre_completo'] ?? 'Usuario';
                     <?php endif; ?>
 
                     <?php if (!$is_operador): ?>
-                        <select id="filterOperador" class="form-select form-select-sm" style="border-radius: 20px; padding: 6px 15px; border-color: #E2E8F0; font-size: 0.85rem; color: #475569; background-color: #F8FAFC;">
+                        <select id="filterOperador" autocomplete="off" class="form-select form-select-sm" style="border-radius: 20px; padding: 6px 15px; border-color: #E2E8F0; font-size: 0.85rem; color: #475569; background-color: #F8FAFC;">
                             <option value="">Todos los Operadores</option>
                         </select>
                     <?php endif; ?>
@@ -799,13 +799,13 @@ $nombre_agente = $agente['nombre_completo'] ?? 'Usuario';
                         <!-- Populated by JS -->
                     </div>
                     <div class="tools d-flex align-items-center flex-wrap gap-1 mb-2">
-                        <input type="file" id="fileInput" style="display:none;" accept="image/*,application/pdf,video/mp4,image/webp">
+                        <input type="file" id="fileInput" autocomplete="off" style="display:none;" accept="image/*,application/pdf,video/mp4,image/webp">
                         <button class="tool-btn" id="btnAttach" title="Adjuntar"><i class="fa-solid fa-paperclip"></i></button>
                         <button class="tool-btn" id="btnTemplates" title="Respuestas Rápidas"><i class="fa-solid fa-bolt"></i></button>
                         <button class="tool-btn" id="btnEmoji" title="Emoji"><i class="fa-regular fa-face-smile"></i></button>
                         <button class="tool-btn" id="btnInternalNote" title="Nota Interna (Sólo Agentes)" style="margin-left: 6px; color: #9CA3AF;"><i class="fa-solid fa-user-secret"></i></button>
                         <div class="ms-auto d-inline-flex align-items-center gap-2 flex-wrap">
-                            <select id="selIaTone" class="form-select form-select-sm ia-tone-select" title="Tono deseado para sugerir o mejorar respuesta con IA">
+                            <select id="selIaTone" autocomplete="off" class="form-select form-select-sm ia-tone-select" title="Tono deseado para sugerir o mejorar respuesta con IA">
                                 <option value="profesional">🎯 Tono Profesional</option>
                                 <option value="empatico">🤝 Empático / Calmar</option>
                                 <option value="cierre">💼 Cierre Comercial</option>

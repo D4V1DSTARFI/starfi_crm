@@ -332,7 +332,7 @@ if (!function_exists('starfi_ensure_sprint2_schema')) {
             return;
         }
         $dbHash = starfi_db_schema_hash($con);
-        $flag = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_sprint3_schema_v9_' . $dbHash . '.flag';
+        $flag = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'starfi_sprint3_schema_v10_' . $dbHash . '.flag';
         if (@file_exists($flag) && (time() - @filemtime($flag)) < 86400) {
             $chkTbl = @mysqli_query($con, "SHOW TABLES LIKE 'pipeline_oportunidades'");
             $chkIdxSent = @mysqli_query($con, "SHOW INDEX FROM `conversaciones` WHERE Key_name = 'idx_linea_sentimiento'");
@@ -347,7 +347,10 @@ if (!function_exists('starfi_ensure_sprint2_schema')) {
                 $rowOt45Val = $chkOt45Val ? mysqli_fetch_assoc($chkOt45Val) : null;
                 $hasOt45PermSeed = ($rowOt45Val && intval($rowOt45Val['s']) === 1);
             }
-            if ($chkTbl && mysqli_num_rows($chkTbl) > 0 && $chkIdxSent && mysqli_num_rows($chkIdxSent) > 0 && $chkUkCli && mysqli_num_rows($chkUkCli) >= 3 && $hasManPerm && $hasOt45PermSeed) {
+            $chkHex64Lin = @mysqli_query($con, "SELECT COUNT(*) AS c FROM `lineas_whatsapp` WHERE CHAR_LENGTH(TRIM(`meta_token`)) = 64 AND TRIM(`meta_token`) REGEXP '^[0-9a-fA-F]{64}$'");
+            $rowHex64Lin = $chkHex64Lin ? mysqli_fetch_assoc($chkHex64Lin) : null;
+            $hasZeroHex64Lin = (!$chkHex64Lin || ($rowHex64Lin && intval($rowHex64Lin['c']) === 0));
+            if ($chkTbl && mysqli_num_rows($chkTbl) > 0 && $chkIdxSent && mysqli_num_rows($chkIdxSent) > 0 && $chkUkCli && mysqli_num_rows($chkUkCli) >= 3 && $hasManPerm && $hasOt45PermSeed && $hasZeroHex64Lin) {
                 return;
             }
         }
@@ -498,6 +501,8 @@ if (!function_exists('starfi_ensure_sprint2_schema')) {
 
             starfi_seed_ot45_waba_client_portal_perm($con);
         }
+
+        starfi_sanitize_hex64_waba_meta_tokens($con);
 
         @file_put_contents($flag, date('Y-m-d H:i:s'));
     }
@@ -1624,26 +1629,238 @@ if (!function_exists('starfi_resolve_pdf_embeddable_image')) {
     }
 }
 
+if (!function_exists('starfi_is_hex64_token')) {
+    /**
+     * Detecta si una cadena corresponde al formato de un `api_token` local POS (64 caracteres hexadecimales).
+     */
+    function starfi_is_hex64_token(?string $val): bool {
+        $tok = trim((string)$val);
+        return ($tok !== '' && strlen($tok) === 64 && (bool)preg_match('/^[a-f0-9]{64}$/i', $tok));
+    }
+}
+
 if (!function_exists('starfi_resolve_meta_oauth_token')) {
     /**
      * Resuelve el token OAuth de Meta Graph API de una línea WhatsApp:
      * Si `meta_token` está vacío, enmascarado o contiene por error un hash local de 64-hex (`api_token` de sede),
      * recurre automáticamente a `META_GLOBAL_TOKEN` (.env), preservando marcadores locales como `'temp_token'`.
      */
-    function starfi_resolve_meta_oauth_token(?string $storedToken): string {
+    function starfi_resolve_meta_oauth_token(?string $storedToken, ?string $globalOverride = null): string {
         $tok = trim((string)$storedToken);
-        $globalTok = (defined('META_GLOBAL_TOKEN') && trim((string)META_GLOBAL_TOKEN) !== '')
-            ? trim((string)META_GLOBAL_TOKEN)
-            : '';
+        if ($globalOverride !== null) {
+            $rawGlobal = trim($globalOverride);
+        } else {
+            $rawGlobal = (defined('META_GLOBAL_TOKEN') && trim((string)META_GLOBAL_TOKEN) !== '')
+                ? trim((string)META_GLOBAL_TOKEN)
+                : '';
+        }
+        $globalTok = starfi_is_hex64_token($rawGlobal) ? '' : $rawGlobal;
         if (
             $tok === '' ||
             strpos($tok, '••••') !== false ||
             strpos($tok, '****') !== false ||
             strpos($tok, '••') !== false ||
-            preg_match('/^[a-f0-9]{64}$/i', $tok)
+            starfi_is_hex64_token($tok)
         ) {
             return $globalTok;
         }
         return $tok;
+    }
+}
+
+if (!function_exists('starfi_sanitize_hex64_waba_meta_tokens')) {
+    /**
+     * [QA-BUG-WABA5-02] Rutina idempotente y transaccionalmente segura (100% mysqli_prepare(), sin DDL)
+     * que limpia a `''` cualquier `lineas_whatsapp.meta_token` contaminado con un hash `64-hex` (`api_token` POS),
+     * dejando intactos los tokens OAuth legítimos (`EAA...`) y marcadores de prueba (`'temp_token'`).
+     * Registra cada saneamiento en `registrar_auditoria()` sin exponer el token plano (solo digest SHA-256).
+     */
+    function starfi_sanitize_hex64_waba_meta_tokens($con, ?int $agenteId = null): array {
+        $summary = [
+            'sanitized_count'    => 0,
+            'sanitized_line_ids' => [],
+            'compromised_sha256' => [],
+        ];
+        if (!($con instanceof mysqli)) {
+            return $summary;
+        }
+        $stmtSel = @$con->prepare("SELECT id, id_sede, descripcion, meta_token FROM lineas_whatsapp WHERE meta_token IS NOT NULL AND meta_token != '' ORDER BY id ASC");
+        if (!$stmtSel || !@$stmtSel->execute()) {
+            if ($stmtSel) { @$stmtSel->close(); }
+            return $summary;
+        }
+        $res = $stmtSel->get_result();
+        $contaminated = [];
+        while ($res && ($row = $res->fetch_assoc())) {
+            $rawTok = trim((string)($row['meta_token'] ?? ''));
+            if (starfi_is_hex64_token($rawTok)) {
+                $contaminated[] = [
+                    'id'          => intval($row['id']),
+                    'id_sede'     => intval($row['id_sede'] ?? 0),
+                    'descripcion' => (string)($row['descripcion'] ?? ''),
+                    'sha256'      => hash('sha256', strtolower($rawTok)),
+                ];
+            }
+        }
+        $stmtSel->close();
+
+        if (empty($contaminated)) {
+            return $summary;
+        }
+
+        require_once __DIR__ . '/audit.php';
+        if ((!function_exists('starfi_tx_is_active') || !starfi_tx_is_active($con)) && function_exists('starfi_ensure_audit_schema')) {
+            starfi_ensure_audit_schema($con);
+        }
+
+        $stmtUpd = @$con->prepare("UPDATE lineas_whatsapp SET meta_token = '' WHERE id = ?");
+        if (!$stmtUpd) {
+            return $summary;
+        }
+
+        foreach ($contaminated as $item) {
+            $idLin = $item['id'];
+            $idSed = $item['id_sede'];
+            $stmtUpd->bind_param('i', $idLin);
+            if (@$stmtUpd->execute() && $stmtUpd->affected_rows >= 0) {
+                $summary['sanitized_count']++;
+                $summary['sanitized_line_ids'][] = $idLin;
+                $summary['compromised_sha256'][] = $item['sha256'];
+                registrar_auditoria(
+                    'configuracion',
+                    'SANEAR_META_TOKEN_HEX64',
+                    "Saneamiento idempotente de meta_token contaminado con hash POS 64-hex en línea WhatsApp #{$idLin} (sede #{$idSed})",
+                    ['id_linea' => $idLin, 'id_sede' => $idSed, 'meta_token_sha256' => $item['sha256']],
+                    ['id_linea' => $idLin, 'id_sede' => $idSed, 'meta_token_limpio' => true],
+                    $con,
+                    $agenteId,
+                    $idSed > 0 ? $idSed : null
+                );
+            }
+        }
+        $stmtUpd->close();
+
+        return $summary;
+    }
+}
+
+if (!function_exists('starfi_sync_waba_linea_tx')) {
+    /**
+     * [QA-BUG-WABA5-02] Sincronización segura de línea WhatsApp (`api_notificaciones.php?accion=sync_linea`):
+     * - Jamás acepta un `api_token` de 64-hex como `meta_token`.
+     * - Jamás sobrescribe un `meta_token` OAuth (`EAA...`) ya almacenado en la línea cuando la petición llega sin
+     *   un token `EAA...` válido y `META_GLOBAL_TOKEN` está vacío.
+     * - Si no llega token `EAA...`, la línea no posee uno válido previo y tampoco existe `META_GLOBAL_TOKEN` válido,
+     *   rechaza explícitamente con `HTTP 422` (`MISSING_META_OAUTH_TOKEN`).
+     */
+    function starfi_sync_waba_linea_tx(mysqli $con, int $crm_sede_id, array $postData, ?string $globalTokenOverride = null): array {
+        $instance_id  = trim((string)($postData['instance_id'] ?? ''));
+        $phone_number = preg_replace('/[^0-9]/', '', (string)($postData['phone_number'] ?? ''));
+        $activo       = isset($postData['activo']) ? intval($postData['activo']) : 1;
+        $crm_estado   = ($activo === 1) ? 'ACTIVO' : 'INACTIVO';
+
+        $meta_token_param = trim((string)($postData['meta_token'] ?? ''));
+        $raw_tok_post     = trim((string)($postData['token'] ?? ''));
+
+        $stmt_chk = $con->prepare("SELECT id, id_negocio, meta_app_id, numero_telefono, meta_token, estado FROM lineas_whatsapp WHERE id_sede = ? LIMIT 1");
+        if (!$stmt_chk) {
+            return ['ok' => false, 'http_code' => 500, 'code' => 'DB_PREPARE_ERROR', 'message' => 'No se pudo consultar la línea de la sede.'];
+        }
+        $stmt_chk->bind_param("i", $crm_sede_id);
+        $stmt_chk->execute();
+        $existing = $stmt_chk->get_result()->fetch_assoc();
+        $stmt_chk->close();
+
+        $existing_tok = trim((string)($existing['meta_token'] ?? ''));
+        $has_valid_existing = (
+            $existing_tok !== '' &&
+            $existing_tok !== 'temp_token' &&
+            !starfi_is_hex64_token($existing_tok) &&
+            strpos($existing_tok, '••') === false &&
+            strpos($existing_tok, '****') === false
+        );
+
+        $globalCandidate = ($globalTokenOverride !== null)
+            ? trim($globalTokenOverride)
+            : ((defined('META_GLOBAL_TOKEN') && trim((string)META_GLOBAL_TOKEN) !== '') ? trim((string)META_GLOBAL_TOKEN) : '');
+        if (starfi_is_hex64_token($globalCandidate)) {
+            $globalCandidate = '';
+        }
+
+        if ($meta_token_param !== '' && strpos($meta_token_param, 'EAA') === 0) {
+            $valid_meta_token = $meta_token_param;
+        } elseif ($raw_tok_post !== '' && strpos($raw_tok_post, 'EAA') === 0) {
+            $valid_meta_token = $raw_tok_post;
+        } elseif ($has_valid_existing) {
+            $valid_meta_token = $existing_tok;
+        } elseif ($globalCandidate !== '') {
+            $valid_meta_token = $globalCandidate;
+        } else {
+            return [
+                'ok'        => false,
+                'http_code' => 422,
+                'code'      => 'MISSING_META_OAUTH_TOKEN',
+                'message'   => 'Sincronización rechazada: no se suministró un token OAuth válido de Meta (EAA...) ni existe token previo o global configurado.',
+            ];
+        }
+
+        $ok_sync = false;
+        $sql_err = '';
+        if ($existing) {
+            if (!empty($existing['id_negocio']) && !empty($existing['meta_app_id'])) {
+                $stmt_up = $con->prepare("UPDATE lineas_whatsapp SET meta_token = ?, estado = ? WHERE id_sede = ?");
+                if ($stmt_up) {
+                    $stmt_up->bind_param("ssi", $valid_meta_token, $crm_estado, $crm_sede_id);
+                    $ok_sync = $stmt_up->execute();
+                    if (!$ok_sync) { $sql_err = (string)$stmt_up->error; }
+                    $stmt_up->close();
+                }
+            } else {
+                $stmt_up = $con->prepare("UPDATE lineas_whatsapp SET meta_token = ?, meta_app_id = ?, numero_telefono = ?, estado = ? WHERE id_sede = ?");
+                if ($stmt_up) {
+                    $stmt_up->bind_param("ssssi", $valid_meta_token, $instance_id, $phone_number, $crm_estado, $crm_sede_id);
+                    $ok_sync = $stmt_up->execute();
+                    if (!$ok_sync) { $sql_err = (string)$stmt_up->error; }
+                    $stmt_up->close();
+                }
+            }
+        } else {
+            $stmt_in = $con->prepare("INSERT INTO lineas_whatsapp (id_sede, descripcion, numero_telefono, meta_app_id, meta_token, estado) VALUES (?, 'API WSAP AUTO SYNCED', ?, ?, ?, ?)");
+            if ($stmt_in) {
+                $stmt_in->bind_param("issss", $crm_sede_id, $phone_number, $instance_id, $valid_meta_token, $crm_estado);
+                $ok_sync = $stmt_in->execute();
+                if (!$ok_sync) { $sql_err = (string)$stmt_in->error; }
+                $stmt_in->close();
+            }
+        }
+
+        if (!$ok_sync) {
+            return [
+                'ok'        => false,
+                'http_code' => 500,
+                'code'      => 'SYNC_DB_ERROR',
+                'sql_error' => $sql_err,
+                'message'   => 'No se pudo completar la sincronización de línea en el CRM.',
+            ];
+        }
+
+        require_once __DIR__ . '/audit.php';
+        registrar_auditoria(
+            'configuracion',
+            'SYNC_LINEA_WABA',
+            "Sincronización remota de línea WhatsApp para sede #{$crm_sede_id}",
+            $existing ?: null,
+            ['id_sede' => $crm_sede_id, 'meta_app_id' => $instance_id, 'numero_telefono' => $phone_number, 'estado' => $crm_estado],
+            $con,
+            null,
+            $crm_sede_id
+        );
+
+        return [
+            'ok'        => true,
+            'http_code' => 200,
+            'status'    => 'success',
+            'message'   => 'Sincronizado con CRM correctamente.',
+        ];
     }
 }

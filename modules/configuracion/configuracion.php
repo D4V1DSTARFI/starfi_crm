@@ -209,18 +209,18 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                                 <div class="col-md-6">
                                     <div class="input-group">
                                         <span class="input-group-text bg-white border-end-0"><i class="fa-solid fa-search text-muted"></i></span>
-                                        <input type="text" class="form-control border-start-0" id="searchSede" placeholder="Buscar por nombre, RIF, dirección...">
+                                        <input type="text" autocomplete="off" class="form-control border-start-0" id="searchSede" placeholder="Buscar por nombre, RIF, dirección...">
                                     </div>
                                 </div>
                                 <div class="col-md-3">
-                                    <select class="form-select" id="filterEstadoSede">
+                                    <select autocomplete="off" class="form-select" id="filterEstadoSede">
                                         <option value="">Todos los estados</option>
                                         <option value="ACTIVO">Activos</option>
                                         <option value="INACTIVO">Inactivos</option>
                                     </select>
                                 </div>
                                 <div class="col-md-3">
-                                    <select class="form-select" id="filterApiSede">
+                                    <select autocomplete="off" class="form-select" id="filterApiSede">
                                         <option value="">Todas las sedes</option>
                                         <option value="CON_API">Con API configurada</option>
                                         <option value="SIN_API">Sin API configurada</option>
@@ -253,13 +253,13 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                             <div class="row g-2 mb-3">
                                 <div class="col-md-3">
                                     <label class="form-label small text-muted mb-1">Filtrar por Sede</label>
-                                    <select class="form-select" id="filterApiSedeSelect">
+                                    <select autocomplete="off" class="form-select" id="filterApiSedeSelect">
                                         <option value="">Todas las sedes</option>
                                     </select>
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label small text-muted mb-1">Estado</label>
-                                    <select class="form-select" id="filterApiEstado">
+                                    <select autocomplete="off" class="form-select" id="filterApiEstado">
                                         <option value="">Todos</option>
                                         <option value="ACTIVO">Activos</option>
                                         <option value="INACTIVO">Inactivos</option>
@@ -267,7 +267,7 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label small text-muted mb-1">Búsqueda</label>
-                                    <input type="text" class="form-control" id="searchApi" placeholder="Descripción, teléfono...">
+                                    <input type="text" autocomplete="off" class="form-control" id="searchApi" placeholder="Descripción, teléfono...">
                                 </div>
                                 <div class="col-md-2 d-flex align-items-end">
                                     <button class="btn btn-primary w-100" id="btnSearchApi"><i class="fa-solid fa-search me-2"></i>Buscar</button>
@@ -332,7 +332,7 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                             <!-- Sede Selector Top Bar -->
                             <div class="d-flex align-items-center gap-2 bg-white bg-opacity-10 p-2 rounded-3" style="backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.15);">
                                 <label class="text-white small fw-bold text-nowrap mb-0 ps-1"><i class="fa-solid fa-building me-1 text-warning"></i> SEDE:</label>
-                                <select class="form-select form-select-sm fw-bold border-0 text-dark" id="gema_id_sede" style="min-width: 220px; border-radius: 6px;">
+                                <select autocomplete="off" class="form-select form-select-sm fw-bold border-0 text-dark" id="gema_id_sede" style="min-width: 220px; border-radius: 6px;">
                                     <option value="">Cargando sedes...</option>
                                 </select>
                             </div>
@@ -346,7 +346,7 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                                 <div class="card-body p-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
                                     <div class="d-flex align-items-center gap-3">
                                         <div class="form-check form-switch ps-0 mb-0">
-                                            <input class="form-check-input mt-0 me-2 ms-0" type="checkbox" id="gema_estado" style="width: 3.2rem; height: 1.6rem; cursor: pointer;" checked>
+                                            <input autocomplete="off" class="form-check-input mt-0 me-2 ms-0" type="checkbox" id="gema_estado" style="width: 3.2rem; height: 1.6rem; cursor: pointer;" checked>
                                         </div>
                                         <div>
                                             <h6 class="fw-bold text-dark mb-0" style="font-size: 1rem;">Estado del Bot Conversacional para esta Sede</h6>
@@ -375,7 +375,7 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                                                     <label class="form-label text-dark fw-bold small text-uppercase mb-1">NOMBRE DE LA INTELIGENCIA ARTIFICIAL (IA)</label>
                                                     <div class="input-group">
                                                         <span class="input-group-text bg-light text-muted border-end-0"><i class="fa-solid fa-id-badge"></i></span>
-                                                        <input type="text" class="form-control form-control-premium border-start-0" id="gema_nombre" placeholder="Ej: BB, Gema, Asistente STARFI" value="Gema">
+                                                        <input type="text" autocomplete="off" class="form-control form-control-premium border-start-0" id="gema_nombre" placeholder="Ej: BB, Gema, Asistente STARFI" value="Gema">
                                                     </div>
                                                     <small class="text-muted d-block mt-1" style="font-size: 0.75rem;">Nombre para su saludo inicial (ej: <i>'Hola, soy BB la asistente virtual...'</i>).</small>
                                                 </div>
@@ -384,7 +384,7 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                                                     <label class="form-label text-dark fw-bold small text-uppercase mb-1">UBICACIÓN / COORDENADAS GPS</label>
                                                     <div class="input-group">
                                                         <span class="input-group-text bg-light text-muted border-end-0"><i class="fa-solid fa-map-location-dot text-success fs-5" style="cursor: pointer;" onclick="abrirModalMapaGPS()" title="Abrir selector de coordenadas"></i></span>
-                                                        <input type="text" class="form-control form-control-premium border-start-0" id="gema_link_gps" placeholder="Ej: geo:10.48060,-66.90360">
+                                                        <input type="text" autocomplete="off" class="form-control form-control-premium border-start-0" id="gema_link_gps" placeholder="Ej: geo:10.48060,-66.90360">
                                                         <button type="button" class="btn btn-primary fw-bold px-3" onclick="abrirModalMapaGPS()" style="border-top-right-radius: 8px; border-bottom-right-radius: 8px;">
                                                             <i class="fa-solid fa-earth-americas me-1 text-warning"></i> Seleccionar en Mapa
                                                         </button>
@@ -405,7 +405,7 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                                                 <!-- Modelo de IA -->
                                                 <div class="col-md-6">
                                                     <label class="form-label text-dark fw-bold small text-uppercase mb-1">MODELO DE IA</label>
-                                                    <select class="form-select form-select-premium" id="gema_modelo_ia">
+                                                    <select autocomplete="off" class="form-select form-select-premium" id="gema_modelo_ia">
                                                         <option value="gemini-3.6-flash" selected>Gemini 3.6 Flash (Recomendado)</option>
                                                         <option value="gemini-flash-latest">Gemini Flash Latest</option>
                                                         <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
@@ -419,7 +419,7 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                                                     <label class="form-label text-dark fw-bold small text-uppercase mb-1">TEMPERATURA (0.0 - 1.0)</label>
                                                     <div class="input-group">
                                                         <span class="input-group-text bg-light text-muted border-end-0"><i class="fa-solid fa-sliders"></i></span>
-                                                        <input type="number" class="form-control form-control-premium border-start-0" id="gema_temperatura" min="0.0" max="1.0" step="0.1" value="0.4">
+                                                        <input type="number" autocomplete="off" class="form-control form-control-premium border-start-0" id="gema_temperatura" min="0.0" max="1.0" step="0.1" value="0.4">
                                                     </div>
                                                 </div>
 
@@ -428,7 +428,7 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                                                     <label class="form-label text-dark fw-bold small text-uppercase mb-1">GEMINI API KEY (GOOGLE AI STUDIO)</label>
                                                     <div class="input-group">
                                                         <span class="input-group-text bg-light text-muted border-end-0"><i class="fa-solid fa-key text-success"></i></span>
-                                                        <input type="password" class="form-control form-control-premium border-start-0 border-end-0" id="gema_token" autocomplete="new-password" placeholder="AIzaSy...................">
+                                                        <input type="password" class="form-control form-control-premium border-start-0 border-end-0" id="gema_token" autocomplete="off" placeholder="AIzaSy...................">
                                                         <button class="btn btn-outline-secondary" type="button" onclick="togglePasswordVisibility('gema_token')">
                                                             <i class="fa-solid fa-eye" id="gema_token_eye"></i>
                                                         </button>
@@ -445,7 +445,7 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                                             <h6 class="fw-bold text-dark mb-0"><i class="fa-solid fa-terminal text-info me-2"></i> 3. Reglas de Comportamiento (Prompt de Sistema)</h6>
                                         </div>
                                         <div class="card-body p-4">
-                                            <textarea class="form-control form-control-premium font-monospace" id="gema_prompt" rows="7" placeholder="Eres el asistente virtual inteligente de esta sede..." style="font-size: 0.88rem; line-height: 1.5; resize: vertical; background-color: #FAFAFA;"></textarea>
+                                            <textarea autocomplete="off" class="form-control form-control-premium font-monospace" id="gema_prompt" rows="7" placeholder="Eres el asistente virtual inteligente de esta sede..." style="font-size: 0.88rem; line-height: 1.5; resize: vertical; background-color: #FAFAFA;"></textarea>
                                             <div class="d-flex justify-content-between align-items-center mt-2">
                                                 <small class="text-muted" style="font-size: 0.78rem;"><i class="fa-solid fa-circle-info me-1"></i> Define tono, saludos y políticas comerciales para las líneas de esta sede.</small>
                                             </div>
@@ -599,32 +599,32 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                                             <div class="row g-3">
                                                 <div class="col-md-6">
                                                     <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Teléfono Destino *</label>
-                                                    <input type="text" class="form-control form-control-premium" id="notif_telefono" required placeholder="Ej: 584241660944" value="584241660944">
+                                                    <input type="text" autocomplete="off" class="form-control form-control-premium" id="notif_telefono" required placeholder="Ej: 584241660944" value="584241660944">
                                                     <small class="text-muted">Código de país sin el signo '+' ni espacios (ej: 584241660944).</small>
                                                 </div>
                                                 <div class="col-md-6">
                                                     <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Nombre Cliente *</label>
-                                                    <input type="text" class="form-control form-control-premium" id="notif_cliente" required value="Cliente de Prueba">
+                                                    <input type="text" autocomplete="off" class="form-control form-control-premium" id="notif_cliente" required value="Cliente de Prueba">
                                                 </div>
                                                 <div class="col-md-4">
                                                     <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Monto Total *</label>
-                                                    <input type="text" class="form-control form-control-premium" id="notif_monto" required value="250.00">
+                                                    <input type="text" autocomplete="off" class="form-control form-control-premium" id="notif_monto" required value="250.00">
                                                 </div>
                                                 <div class="col-md-4">
                                                     <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Correlativo Factura *</label>
-                                                    <input type="text" class="form-control form-control-premium" id="notif_correlativo" required value="TEST-99999">
+                                                    <input type="text" autocomplete="off" class="form-control form-control-premium" id="notif_correlativo" required value="TEST-99999">
                                                 </div>
                                                 <div class="col-md-4">
                                                     <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Asesor de Ventas *</label>
-                                                    <input type="text" class="form-control form-control-premium" id="notif_asesor" required value="Asesor Test">
+                                                    <input type="text" autocomplete="off" class="form-control form-control-premium" id="notif_asesor" required value="Asesor Test">
                                                 </div>
                                                 <div class="col-md-6">
                                                     <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Teléfono Asesor *</label>
-                                                    <input type="text" class="form-control form-control-premium" id="notif_tel_asesor" required value="584120000000">
+                                                    <input type="text" autocomplete="off" class="form-control form-control-premium" id="notif_tel_asesor" required value="584120000000">
                                                 </div>
                                                 <div class="col-md-6">
                                                     <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Nombre Empresa *</label>
-                                                    <input type="text" class="form-control form-control-premium" id="notif_empresa" required value="STARFI CRM">
+                                                    <input type="text" autocomplete="off" class="form-control form-control-premium" id="notif_empresa" required value="STARFI CRM">
                                                 </div>
                                             </div>
                                             <div class="mt-4">
@@ -674,7 +674,7 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
 
                                 <div class="mb-4">
                                     <label class="form-label text-uppercase fw-bold" style="font-size:0.75rem;">Ámbito de Aplicación (Global o por Sede)</label>
-                                    <select id="cfgSlaSedeSelect" class="form-select form-select-premium fw-semibold">
+                                    <select id="cfgSlaSedeSelect" autocomplete="off" class="form-select form-select-premium fw-semibold">
                                         <option value="0">🌎 Regla Global por Defecto (Todas las Sedes)</option>
                                     </select>
                                     <small class="text-muted d-block mt-1">Si una sede no tiene tiempos personalizados, heredará automáticamente la Regla Global.</small>
@@ -695,28 +695,28 @@ $es_master_view = (intval($agente['id'] ?? 0) === 1 || strtoupper(trim((string)(
                                     <div class="col-12 col-md-6">
                                         <div class="p-3 rounded-3 h-100" style="background:#ECFDF5; border:1px solid #A7F3D0;">
                                             <label class="form-label fw-bold text-success mb-1">🟢 Tiempo Máximo en Verde (minutos)</label>
-                                            <input type="number" min="1" max="1440" id="cfgSlaVerdeMin" class="form-control fw-bold" value="5">
+                                            <input type="number" min="1" max="1440" id="cfgSlaVerdeMin" autocomplete="off" class="form-control fw-bold" value="5">
                                             <small class="text-muted d-block mt-1" style="font-size:0.76rem;">Conversaciones esperando menos de este tiempo se muestran en Verde.</small>
                                         </div>
                                     </div>
                                     <div class="col-12 col-md-6">
                                         <div class="p-3 rounded-3 h-100" style="background:#FEF2F2; border:1px solid #FECACA;">
                                             <label class="form-label fw-bold text-danger mb-1">🔴 Límite para Rojo Crítico (minutos)</label>
-                                            <input type="number" min="2" max="2880" id="cfgSlaAmarilloMin" class="form-control fw-bold" value="15">
+                                            <input type="number" min="2" max="2880" id="cfgSlaAmarilloMin" autocomplete="off" class="form-control fw-bold" value="15">
                                             <small class="text-muted d-block mt-1" style="font-size:0.76rem;">El rango intermedio será 🟡 Amarillo. Al superar este límite pasa a 🔴 Rojo y dispara alerta.</small>
                                         </div>
                                     </div>
                                     <div class="col-12 col-md-6">
                                         <div class="p-3 rounded-3 h-100 bg-light border">
                                             <label class="form-label fw-bold text-dark mb-1"><i class="fa-solid fa-arrows-spin text-primary me-1"></i> Ventana En Línea Round-Robin (min)</label>
-                                            <input type="number" min="1" max="120" id="cfgSlaRrOnlineMin" class="form-control fw-bold" value="5">
+                                            <input type="number" min="1" max="120" id="cfgSlaRrOnlineMin" autocomplete="off" class="form-control fw-bold" value="5">
                                             <small class="text-muted d-block mt-1" style="font-size:0.76rem;">Minutos máximos de inactividad para considerar conectado a un asesor en asignaciones IA.</small>
                                         </div>
                                     </div>
                                     <div class="col-12 col-md-6">
                                         <div class="p-3 rounded-3 h-100 bg-light border d-flex flex-column justify-content-center">
                                             <div class="form-check form-switch">
-                                                <input class="form-check-input" type="checkbox" id="cfgSlaSoundDefault" checked>
+                                                <input class="form-check-input" type="checkbox" id="cfgSlaSoundDefault" autocomplete="off" checked>
                                                 <label class="form-check-label fw-bold text-dark" for="cfgSlaSoundDefault">
                                                     <i class="bi bi-volume-up-fill text-success me-1"></i> Alerta Sonora Activa por Defecto
                                                 </label>

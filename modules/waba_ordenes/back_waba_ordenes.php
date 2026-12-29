@@ -2701,7 +2701,7 @@ function conciliar_consumo_sede($con, $id_sede, $fecha_desde, $fecha_hasta) {
     $stmtShared = $con->prepare("SELECT COUNT(DISTINCT id_sede) AS total_sedes FROM lineas_whatsapp WHERE id_negocio = ? AND estado = 'ACTIVO'");
 
     foreach ($waba_ids as $waba_id => $line_token) {
-        $token_to_use = (defined('META_GLOBAL_TOKEN') && META_GLOBAL_TOKEN !== '') ? META_GLOBAL_TOKEN : $line_token;
+        $token_to_use = starfi_resolve_meta_oauth_token($line_token);
         $total_sedes_waba = 1;
         if ($stmtShared) {
             $wabaStr = (string)$waba_id;
@@ -3938,7 +3938,16 @@ function starfi_build_waba_order_details_payload(
     }
 
     $detPlusMargenOrd = $costo_meta_sum + $margen_sum;
-    $targetNumOrd     = ($monto_total_orden > 0 && abs($detPlusMargenOrd - $monto_total_orden) > 0.05) ? $monto_total_orden : $detPlusMargenOrd;
+    $hasDivergentOrd  = ($monto_total_orden > 0 && abs($detPlusMargenOrd - $monto_total_orden) > 0.05);
+    if ($hasDivergentOrd && function_exists('starfi_log_exception')) {
+        starfi_log_exception('waba_ordenes', 'Divergencia > $0.05 entre cabecera monto_total y detalles WABA (UI); aplicando reescalado proporcional', [
+            'id_orden'        => $id_orden,
+            'id_sede'         => intval($orden['id_sede'] ?? 0),
+            'monto_total'     => $monto_total_orden,
+            'det_plus_margen' => round($detPlusMargenOrd, 4),
+        ]);
+    }
+    $targetNumOrd     = $hasDivergentOrd ? $monto_total_orden : $detPlusMargenOrd;
     $factor           = ($costo_meta_sum > 0) ? ($targetNumOrd / $costo_meta_sum) : 1.0;
 
     $items_response = [];
@@ -3968,7 +3977,14 @@ function starfi_build_waba_order_details_payload(
         $subRounded = round($subtotal_final, 2);
         $sumSubtotals = round($sumSubtotals + $subRounded, 2);
 
-        $divisor_unit = $pag > 0 ? $pag : ($vol > 0 ? $vol : 1);
+        if ($pag > 0) {
+            $cant_facturable = $pag;
+        } elseif ($vol > $grat) {
+            $cant_facturable = $vol - $grat;
+        } else {
+            $cant_facturable = 0;
+        }
+        $divisor_unit = ($cant_facturable > 0) ? $cant_facturable : 1;
         $precio_unitario_final = $subRounded / $divisor_unit;
 
         $item = [
@@ -4007,10 +4023,12 @@ function starfi_build_waba_order_details_payload(
                 }
             }
             if ($targetIdx >= 0) {
-                $adjSub    = round(floatval($items_response[$targetIdx]['subtotal_final']) + $diffCent, 2);
-                $pagTarget = intval($items_response[$targetIdx]['mensajes_pagados']);
-                $volTarget = intval($items_response[$targetIdx]['volumen']);
-                $divLast   = max(1, $pagTarget > 0 ? $pagTarget : $volTarget);
+                $adjSub     = round(floatval($items_response[$targetIdx]['subtotal_final']) + $diffCent, 2);
+                $pagTarget  = intval($items_response[$targetIdx]['mensajes_pagados']);
+                $volTarget  = intval($items_response[$targetIdx]['volumen']);
+                $gratTarget = intval($items_response[$targetIdx]['mensajes_gratuitos']);
+                $cantFactT  = $pagTarget > 0 ? $pagTarget : ($volTarget > $gratTarget ? ($volTarget - $gratTarget) : 0);
+                $divLast    = ($cantFactT > 0) ? $cantFactT : 1;
                 $items_response[$targetIdx]['subtotal_final']        = $adjSub;
                 $items_response[$targetIdx]['precio_unitario_final'] = round($adjSub / $divLast, 4);
             }

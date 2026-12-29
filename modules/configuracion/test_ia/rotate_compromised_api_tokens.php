@@ -22,6 +22,7 @@ date_default_timezone_set('America/Caracas');
 $root = realpath(__DIR__ . '/../../..');
 require_once $root . '/config/database.php';
 require_once $root . '/core/audit.php';
+require_once $root . '/core/crm_sprint2_helper.php';
 
 $dryRun = in_array('--dry-run', $argv ?? [], true);
 
@@ -51,6 +52,8 @@ $compromisedSha256 = [
     '7bcca46372b4c06af5c122a6d21ff9b57e377cdd1279ecd072e427158dcbd0e0',
     '3e1599285806fd4566bb417c202fe90eabb0c399fa40136ac43f0605b5c67221',
     'b3f54b99515b08bf8ef2b18c47da49843b54116759103c55ebf67013ec2c7284',
+    '2d1e2b1263cbf55bdae98322b3f4183bfe8163d840cd6baf62a1c977767757d4',
+    'f19d5a3dab854a15c4a299d54ea9781f6f92cf576545901e0acb4db3832a3610',
 ];
 $compromisedLookup = array_fill_keys($compromisedSha256, true);
 
@@ -58,6 +61,18 @@ $con = getDbConnection('core');
 if (!$con) {
     fwrite(STDERR, "[ERROR] No se pudo conectar a la base de datos core.\n");
     exit(1);
+}
+
+// Saneamiento idempotente de lineas_whatsapp.meta_token contaminados con hashes 64-hex (QA-BUG-WABA5-02)
+if (!$dryRun && function_exists('starfi_sanitize_hex64_waba_meta_tokens')) {
+    $sanitizedRes = starfi_sanitize_hex64_waba_meta_tokens($con, 1);
+    if (!empty($sanitizedRes['sanitized_count'])) {
+        echo sprintf(
+            "[SANEADO] %d fila(s) en lineas_whatsapp con meta_token 64-hex limpiadas a '' (IDs: %s).\n",
+            intval($sanitizedRes['sanitized_count']),
+            implode(', ', $sanitizedRes['sanitized_line_ids'])
+        );
+    }
 }
 
 $stmtSel = $con->prepare("SELECT id, nombre_sede, api_token FROM sedes WHERE api_token IS NOT NULL AND api_token != ''");

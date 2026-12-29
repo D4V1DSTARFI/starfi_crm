@@ -228,70 +228,21 @@ if (isset($_POST['accion']) && $_POST['accion'] === 'sync_linea') {
     }
 
     $crm_sede_id = intval($row_sede['id']);
-    $instance_id = trim((string)($_POST['instance_id'] ?? ''));
-    $phone_number = preg_replace('/[^0-9]/', '', (string)($_POST['phone_number'] ?? ''));
-    $activo = isset($_POST['activo']) ? intval($_POST['activo']) : 1;
-    $crm_estado = ($activo === 1) ? 'ACTIVO' : 'INACTIVO';
-
-    $meta_token_param = trim((string)($_POST['meta_token'] ?? ''));
-    $raw_tok_post = trim((string)($_POST['token'] ?? ''));
-    if ($meta_token_param !== '' && strpos($meta_token_param, 'EAA') === 0) {
-        $valid_meta_token = $meta_token_param;
-    } elseif ($raw_tok_post !== '' && strpos($raw_tok_post, 'EAA') === 0) {
-        $valid_meta_token = $raw_tok_post;
-    } else {
-        $valid_meta_token = defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '';
-    }
-
-    $stmt_chk = $con->prepare("SELECT id, id_negocio, meta_app_id, numero_telefono, estado FROM lineas_whatsapp WHERE id_sede = ? LIMIT 1");
-    $stmt_chk->bind_param("i", $crm_sede_id);
-    $stmt_chk->execute();
-    $existing = $stmt_chk->get_result()->fetch_assoc();
-    $stmt_chk->close();
-
-    $ok_sync = false;
-    if ($existing) {
-        if (!empty($existing['id_negocio']) && !empty($existing['meta_app_id'])) {
-            $stmt_up = $con->prepare("UPDATE lineas_whatsapp SET meta_token = ?, estado = ? WHERE id_sede = ?");
-            $stmt_up->bind_param("ssi", $valid_meta_token, $crm_estado, $crm_sede_id);
-        } else {
-            $stmt_up = $con->prepare("UPDATE lineas_whatsapp SET meta_token = ?, meta_app_id = ?, numero_telefono = ?, estado = ? WHERE id_sede = ?");
-            $stmt_up->bind_param("ssssi", $valid_meta_token, $instance_id, $phone_number, $crm_estado, $crm_sede_id);
-        }
-        $ok_sync = $stmt_up->execute();
-        if (!$ok_sync) {
-            starfi_api_log_error('sync_linea UPDATE error sede=' . $crm_sede_id . ': ' . $stmt_up->error);
-        }
-        $stmt_up->close();
-    } else {
-        $stmt_in = $con->prepare("INSERT INTO lineas_whatsapp (id_sede, descripcion, numero_telefono, meta_app_id, meta_token, estado) VALUES (?, 'API WSAP AUTO SYNCED', ?, ?, ?, ?)");
-        $stmt_in->bind_param("issss", $crm_sede_id, $phone_number, $instance_id, $valid_meta_token, $crm_estado);
-        $ok_sync = $stmt_in->execute();
-        if (!$ok_sync) {
-            starfi_api_log_error('sync_linea INSERT error sede=' . $crm_sede_id . ': ' . $stmt_in->error);
-        }
-        $stmt_in->close();
-    }
-
-    if ($ok_sync) {
-        registrar_auditoria(
-            'configuracion',
-            'SYNC_LINEA_WABA',
-            "Sincronización remota de línea WhatsApp para sede #{$crm_sede_id}",
-            $existing ?: null,
-            ['id_sede' => $crm_sede_id, 'meta_app_id' => $instance_id, 'numero_telefono' => $phone_number, 'estado' => $crm_estado],
-            $con,
-            null,
-            $crm_sede_id
-        );
+    $sync_res = starfi_sync_waba_linea_tx($con, $crm_sede_id, $_POST);
+    if (!empty($sync_res['sql_error'])) {
+        starfi_api_log_error('sync_linea DB error sede=' . $crm_sede_id . ': ' . $sync_res['sql_error']);
     }
 
     $con->close();
-    if ($ok_sync) {
-        echo json_encode(['status' => 'success', 'message' => 'Sincronizado con CRM correctamente.']);
+    if (!empty($sync_res['ok'])) {
+        echo json_encode(['status' => 'success', 'message' => $sync_res['message']]);
     } else {
-        http_response_code(500);
-        echo json_encode(['status' => 'error', 'message' => 'No se pudo completar la sincronización de línea en el CRM.']);
+        http_response_code(intval($sync_res['http_code'] ?? 500));
+        echo json_encode([
+            'status'  => 'error',
+            'code'    => $sync_res['code'] ?? 'SYNC_ERROR',
+            'message' => $sync_res['message'] ?? 'No se pudo completar la sincronización de línea en el CRM.'
+        ]);
     }
     exit;
 }
@@ -479,7 +430,7 @@ $id_linea = intval($row_auth['id_linea'] ?? 0);
 $id_empresa = intval($row_auth['id_empresa'] ?? 1);
 $crm_id_sede = intval($row_auth['crm_id_sede'] ?? 0);
 
-if (strtoupper(trim((string)($row_auth['estado_linea'] ?? ''))) !== 'ACTIVO' || $token === '' || $telefonoID === '') {
+if (strtoupper(trim((string)($row_auth['estado_linea'] ?? ''))) !== 'ACTIVO' || $token === '' || $token === 'temp_token' || $telefonoID === '') {
     starfi_audit_api_denial(403, 'Despacho transaccional denegado: línea WhatsApp inactiva o no configurada en sede #' . $crm_id_sede, $con, $crm_id_sede);
     $con->close();
     http_response_code(403);

@@ -472,6 +472,10 @@ foreach ($campanas_pendientes as $camp) {
     $nombre_sede_actual = trim((string)($linea['nombre_sede'] ?? 'Sede'));
     $phone_id = trim((string)$linea['meta_app_id']);
     $token = starfi_resolve_meta_oauth_token($linea['meta_token'] ?? '');
+    if ($phone_id === '' || $token === '' || $token === 'temp_token') {
+        echo " - Omitida sede {$id_sede} (OMITIDO_SIN_TOKEN): sin Phone Number ID o Token OAuth válido de Meta.\n";
+        continue;
+    }
 
     // Obtener lote pendiente de hoy
     $lote_dest = [];

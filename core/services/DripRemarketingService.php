@@ -870,10 +870,7 @@ class DripRemarketingService {
         bool $allowHttpDispatch
     ): array {
         $phoneId = trim((string)($linea['meta_app_id'] ?? ''));
-        $token   = trim((string)($linea['meta_token'] ?? ''));
-        if ($token === '' && defined('META_GLOBAL_TOKEN') && META_GLOBAL_TOKEN !== '') {
-            $token = (string)META_GLOBAL_TOKEN;
-        }
+        $token   = starfi_resolve_meta_oauth_token($linea['meta_token'] ?? '');
 
         $bodyParams = self::resolveBodyParamsList(
             $paramsCfg,
@@ -913,8 +910,8 @@ class DripRemarketingService {
             return ['ok' => true, 'wamid' => $simWamid, 'resolved_params' => $resolvedTexts];
         }
 
-        if ($phoneId === '' || $token === '' || $telDigits === '') {
-            return ['ok' => false, 'wamid' => null];
+        if ($phoneId === '' || $token === '' || $token === 'temp_token' || $telDigits === '') {
+            return ['ok' => false, 'wamid' => null, 'code' => 'OMITIDO_SIN_TOKEN'];
         }
 
         $apiVer = defined('META_API_VERSION') ? META_API_VERSION : 'v23.0';

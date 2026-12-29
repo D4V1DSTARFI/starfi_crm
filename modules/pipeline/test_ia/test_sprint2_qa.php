@@ -3511,6 +3511,194 @@ if ($con) {
                 strpos($htmlGuidePillI5, 'background:#ffffff; padding:3px; border-radius:8px;') !== false,
                 implode(' | ', $missingAutoPipeCamp)
             );
+
+            // =====================================================================
+            // BLOQUE OT-QA-CRM-2026-1229-15 (Expediente #236): Remediación WABA5-01 .. WABA5-05
+            // =====================================================================
+            echo "\n[OT WABA5] Verificando cobertura 100% de starfi_resolve_meta_oauth_token(), saneamiento 64-hex, sync_linea sin sobreescritura, log/divisor de factor WABA, guardas temp_token y autocomplete/CSS...\n";
+
+            // [WABA5-01] Cobertura unitaria 14/14 de starfi_resolve_meta_oauth_token() + cobertura estática 100% en las 6 rutas T1
+            $gMockW5   = 'EAA_GLOBAL_FALLBACK_QA236';
+            $hex64Low  = str_repeat('a1b2c3d4', 8);
+            $hex64Up   = strtoupper($hex64Low);
+            $hex63     = substr($hex64Low, 0, 63);
+            $hex65     = $hex64Low . 'f';
+            $unitW5Ok  = (
+                starfi_is_hex64_token($hex64Low) === true &&
+                starfi_is_hex64_token($hex64Up) === true &&
+                starfi_is_hex64_token($hex63) === false &&
+                starfi_is_hex64_token($hex65) === false &&
+                starfi_is_hex64_token('temp_token') === false &&
+                starfi_is_hex64_token('EAAqFHnS2hXATest') === false &&
+                starfi_resolve_meta_oauth_token('', $gMockW5) === $gMockW5 &&
+                starfi_resolve_meta_oauth_token('   ', $gMockW5) === $gMockW5 &&
+                starfi_resolve_meta_oauth_token(null, $gMockW5) === $gMockW5 &&
+                starfi_resolve_meta_oauth_token('••••••••1234', $gMockW5) === $gMockW5 &&
+                starfi_resolve_meta_oauth_token('••ab', $gMockW5) === $gMockW5 &&
+                starfi_resolve_meta_oauth_token('****abcd', $gMockW5) === $gMockW5 &&
+                starfi_resolve_meta_oauth_token($hex64Low, $gMockW5) === $gMockW5 &&
+                starfi_resolve_meta_oauth_token($hex64Up, $gMockW5) === $gMockW5 &&
+                starfi_resolve_meta_oauth_token($hex63, $gMockW5) === $hex63 &&
+                starfi_resolve_meta_oauth_token($hex65, $gMockW5) === $hex65 &&
+                starfi_resolve_meta_oauth_token('temp_token', $gMockW5) === 'temp_token' &&
+                starfi_resolve_meta_oauth_token('EAA_LINE_CUSTOM_TOKEN', $gMockW5) === 'EAA_LINE_CUSTOM_TOKEN' &&
+                starfi_resolve_meta_oauth_token('', $hex64Low) === ''
+            );
+
+            $dripSrcW5   = (string)file_get_contents($root . '/core/services/DripRemarketingService.php');
+            $qquoteSrcW5 = (string)file_get_contents($root . '/core/services/QuickQuotePdfService.php');
+            $bandBackW5  = (string)file_get_contents($root . '/modules/bandeja/back_bandeja.php');
+            $waAnaSrcW5  = (string)file_get_contents($root . '/modules/whatsapp_analytics/back_whatsapp_analytics.php');
+            $whSrcW5     = (string)file_get_contents($root . '/webhook.php');
+            $wabaBackW5  = (string)file_get_contents($root . '/modules/waba_ordenes/back_waba_ordenes.php');
+
+            qa_check("[WABA5-01] starfi_resolve_meta_oauth_token() aprueba 19/19 casos unitarios y cubre el 100% de rutas Meta (DripRemarketingService, QuickQuotePdfService, back_bandeja L1439, back_whatsapp_analytics, webhook L1793 y back_waba_ordenes L2704)",
+                $unitW5Ok &&
+                strpos($dripSrcW5, "starfi_resolve_meta_oauth_token(\$linea['meta_token'] ?? '')") !== false &&
+                strpos($qquoteSrcW5, "starfi_resolve_meta_oauth_token(\$chatRow['meta_token'] ?? '')") !== false &&
+                strpos($bandBackW5, "\$tokCandidate = starfi_resolve_meta_oauth_token(\$rowTokChk['meta_token'] ?? '');") !== false &&
+                strpos($waAnaSrcW5, "\$tokenToUse = starfi_resolve_meta_oauth_token(\$rowLinea['meta_token'] ?? '');") !== false &&
+                strpos($waAnaSrcW5, 'META_GLOBAL_TOKEN') === false &&
+                strpos($whSrcW5, "\$meta_token = starfi_resolve_meta_oauth_token(\$linea_info['meta_token'] ?? '');") !== false &&
+                strpos($wabaBackW5, '$token_to_use = starfi_resolve_meta_oauth_token($line_token);') !== false
+            );
+
+            // [WABA5-02] Saneamiento idempotente 64-hex con registrar_auditoria() + sync_linea sin sobreescribir EAA existente con ''
+            $realHex64CntRow = $con->query("SELECT COUNT(*) AS c FROM lineas_whatsapp WHERE id_sede < 9900 AND CHAR_LENGTH(TRIM(meta_token)) = 64 AND TRIM(meta_token) REGEXP '^[0-9a-fA-F]{64}$'")->fetch_assoc();
+            $realHex64Cnt = intval($realHex64CntRow['c'] ?? -1);
+
+            $con->query("INSERT INTO sedes (id, id_empresa, nombre_sede, estado) VALUES (9958, 1, 'QA Sede Sync WABA5', 'ACTIVO')");
+            $fakePosTokW5 = str_repeat('beefcafe', 8);
+            $con->query("INSERT INTO lineas_whatsapp (id_sede, descripcion, numero_telefono, meta_app_id, meta_token, estado) VALUES (9958, 'L Contaminada 64hex', '584140009958', 'app_9958', '$fakePosTokW5', 'ACTIVO')");
+            $idLinContamW5 = (int)$con->insert_id;
+            $con->query("INSERT INTO lineas_whatsapp (id_sede, descripcion, numero_telefono, meta_app_id, meta_token, estado) VALUES (9957, 'L EAA Legit W5', '584149957999', 'app_9957_eaa', 'EAA_LEGIT_KEEP_9957', 'ACTIVO')");
+            $idLinLegitW5 = (int)$con->insert_id;
+
+            $sanRes1W5 = starfi_sanitize_hex64_waba_meta_tokens($con, 1);
+            $sanRes2W5 = starfi_sanitize_hex64_waba_meta_tokens($con, 1);
+            $linContamAfter = $con->query("SELECT meta_token FROM lineas_whatsapp WHERE id = $idLinContamW5")->fetch_assoc();
+            $linLegitAfter  = $con->query("SELECT meta_token FROM lineas_whatsapp WHERE id = $idLinLegitW5")->fetch_assoc();
+            $audSanRowW5    = $con->query("SELECT datos_anteriores FROM auditoria_sistema WHERE modulo = 'configuracion' AND accion = 'SANEAR_META_TOKEN_HEX64' AND id_sede = 9958 ORDER BY id DESC LIMIT 1")->fetch_assoc();
+
+            // Ahora $idLinContamW5 tiene meta_token = '' -> sync_linea sin EAA y con globalOverride='' debe rechazar con HTTP 422 (MISSING_META_OAUTH_TOKEN)
+            $syncRejectEmptyW5 = starfi_sync_waba_linea_tx($con, 9958, [
+                'instance_id'  => 'app_9958',
+                'phone_number' => '584140009958',
+                'token'        => $fakePosTokW5,
+                'activo'       => 1,
+            ], '');
+            // Sincronizar con EAA válido -> debe persistir EAA_SYNC_9958_VALID
+            $syncSetEaaW5 = starfi_sync_waba_linea_tx($con, 9958, [
+                'instance_id'  => 'app_9958',
+                'phone_number' => '584140009958',
+                'meta_token'   => 'EAA_SYNC_9958_VALID',
+                'activo'       => 1,
+            ], '');
+            // Re-sincronizar sin EAA (enviando 64-hex POS en token) y con globalOverride='' -> DEBE preservar EAA_SYNC_9958_VALID
+            $syncPreserveEaaW5 = starfi_sync_waba_linea_tx($con, 9958, [
+                'instance_id'  => 'app_9958',
+                'phone_number' => '584140009958',
+                'token'        => $fakePosTokW5,
+                'activo'       => 1,
+            ], '');
+            $linSyncFinalW5 = $con->query("SELECT meta_token FROM lineas_whatsapp WHERE id = $idLinContamW5")->fetch_assoc();
+
+            qa_check("[WABA5-02] 0 filas reales 64-hex en lineas_whatsapp, saneamiento idempotente limpia 64-hex con SHA-256 en auditoría sin tocar EAA/temp_token y sync_linea preserva EAA existente o rechaza HTTP 422 si falta token",
+                $realHex64Cnt === 0 &&
+                intval($sanRes1W5['sanitized_count'] ?? 0) === 1 &&
+                in_array($idLinContamW5, $sanRes1W5['sanitized_line_ids'] ?? [], true) &&
+                intval($sanRes2W5['sanitized_count'] ?? 0) === 0 &&
+                ($linContamAfter['meta_token'] ?? 'ERR') === '' &&
+                ($linLegitAfter['meta_token'] ?? '') === 'EAA_LEGIT_KEEP_9957' &&
+                !empty($audSanRowW5) &&
+                stripos((string)($audSanRowW5['datos_anteriores'] ?? ''), $fakePosTokW5) === false &&
+                strpos((string)($audSanRowW5['datos_anteriores'] ?? ''), hash('sha256', $fakePosTokW5)) !== false &&
+                ($syncRejectEmptyW5['ok'] ?? true) === false &&
+                intval($syncRejectEmptyW5['http_code'] ?? 0) === 422 &&
+                ($syncRejectEmptyW5['code'] ?? '') === 'MISSING_META_OAUTH_TOKEN' &&
+                !empty($syncSetEaaW5['ok']) &&
+                !empty($syncPreserveEaaW5['ok']) &&
+                ($linSyncFinalW5['meta_token'] ?? '') === 'EAA_SYNC_9958_VALID'
+            );
+
+            // [WABA5-03] Paridad UI/PDF cuando abs($detPlusMargen - $totalRound) > 0.05 + bitácora starfi_log_exception() + divisor unitario 1:1 (pag==0 && vol==grat)
+            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9958, 'NC-2026-9958A', '2026-12-05', '2026-12-15', '2026-12-15', '2026-12-20', 1150, 75.3000, 7.5300, 82.8300, 'PENDIENTE')");
+            $idOrdDivW5 = (int)$con->insert_id;
+            $con->query("INSERT INTO waba_ordenes_detalles (id_orden, nombre_plantilla, categoria, costo_base, volumen, mensajes_gratuitos, mensajes_pagados) VALUES
+                ($idOrdDivW5, 'Mensajes de Marketing', 'MARKETING', 66.7480, 941, 0, 941),
+                ($idOrdDivW5, 'Mensajes de Utilidad Residual', 'UTILITY', 0.4800, 159, 159, 0),
+                ($idOrdDivW5, 'Mensajes de Servicio 24h', 'SERVICE', 0.0000, 50, 50, 0),
+                ($idOrdDivW5, 'Margen Administrativo (CRM)', 'ADMIN', 6.7228, 1, 0, 0)");
+
+            $uiDivW5 = starfi_build_waba_order_details_payload($con, $idOrdDivW5, false, 9958);
+            $ordDivRawW5 = $con->query("SELECT * FROM waba_ordenes_cobro WHERE id = $idOrdDivW5")->fetch_assoc();
+            $detDivRawW5 = [];
+            $rDivW5 = $con->query("SELECT * FROM waba_ordenes_detalles WHERE id_orden = $idOrdDivW5 ORDER BY id ASC");
+            while ($rDivW5 && ($rdW5 = $rDivW5->fetch_assoc())) { $detDivRawW5[] = $rdW5; }
+            $vmDivW5 = starfi_prepare_waba_order_view_model($ordDivRawW5, ['id' => 9958, 'nombre_sede' => 'QA 9958'], [], ['nombre_comercial' => 'QA 9958'], $detDivRawW5);
+
+            $sumUiDivW5 = round(floatval($uiDivW5['data'][0]['subtotal_final'] ?? 0) + floatval($uiDivW5['data'][1]['subtotal_final'] ?? 0) + floatval($uiDivW5['data'][2]['subtotal_final'] ?? 0), 2);
+            $sumPdfDivW5 = round(floatval($vmDivW5['items_pagados'][0]['total_usd'] ?? 0) + floatval($vmDivW5['items_pagados'][1]['total_usd'] ?? 0), 2);
+            $impSrcW5 = (string)file_get_contents($root . '/imprimir_orden_waba.php');
+
+            qa_check("[WABA5-03] Orden divergente (abs > $0.05) cuadra a $0.00 en UI y PDF ($82.83), preserva fila 24h en $0.00, alinea precio_unitario_final == precio_unit (pag=0, vol=grat) y registra starfi_log_exception()",
+                abs($sumUiDivW5 - 82.83) < 0.001 &&
+                abs($sumPdfDivW5 - 82.83) < 0.001 &&
+                abs(floatval($uiDivW5['data'][2]['subtotal_final'] ?? -1)) < 0.001 &&
+                abs(floatval($uiDivW5['data'][1]['precio_unitario_final'] ?? -1) - floatval($vmDivW5['items_pagados'][1]['precio_unit'] ?? -2)) < 0.0001 &&
+                strpos($impSrcW5, "starfi_log_exception('waba_ordenes', 'Divergencia > \$0.05") !== false &&
+                strpos($wabaBackW5, "starfi_log_exception('waba_ordenes', 'Divergencia > \$0.05") !== false
+            );
+
+            // [WABA5-04] Guardas 'temp_token' / vacío antes de cURL y rechazo explícito HTTP 422 INVALID_META_TOKEN_HEX64 sin regex duplicado
+            $apiNotifSrcW5 = (string)file_get_contents($root . '/api_notificaciones.php');
+            $campBackSrcW5 = (string)file_get_contents($root . '/modules/campanas/back_campanas.php');
+            $cronCampSrcW5 = (string)file_get_contents($root . '/cron_campanas_autopilot.php');
+            $cfgBackSrcW5  = (string)file_get_contents($root . '/modules/configuracion/back_configuracion.php');
+
+            qa_check("[WABA5-04] Guardas 'temp_token'/OMITIDO_SIN_TOKEN activas antes de cURL (api_notificaciones, campanas, cron, test_api, DripRemarketing) y save_api rechaza 64-hex manual con HTTP 422 sin regex duplicado",
+                strpos($apiNotifSrcW5, "\$token === 'temp_token'") !== false &&
+                substr_count($campBackSrcW5, "!== 'temp_token'") >= 3 &&
+                strpos($campBackSrcW5, "'OMITIDO_SIN_TOKEN'") !== false &&
+                strpos($cronCampSrcW5, "\$token === 'temp_token'") !== false &&
+                strpos($cfgBackSrcW5, "'INVALID_META_TOKEN_HEX64'") !== false &&
+                strpos($cfgBackSrcW5, 'starfi_is_hex64_token($submitted_meta_token)') !== false &&
+                strpos($cfgBackSrcW5, '{64}') === false &&
+                strpos($cfgBackSrcW5, "\$token_meta === 'temp_token'") !== false &&
+                strpos($dripSrcW5, "\$token === 'temp_token'") !== false
+            );
+
+            // [WABA5-05] 100% autocomplete="off" en configuracion, bandeja y login.php + 0 variables CSS indefinidas en login.php
+            $missingAutoW5 = [];
+            foreach ([
+                'configuracion.php'        => (string)file_get_contents($root . '/modules/configuracion/configuracion.php'),
+                'modals_configuracion.php' => (string)file_get_contents($root . '/modules/configuracion/modals_configuracion.php'),
+                'bandeja.php'              => (string)file_get_contents($root . '/modules/bandeja/bandeja.php'),
+                'modals_bandeja.php'       => (string)file_get_contents($root . '/modules/bandeja/modals_bandeja.php'),
+                'login.php'                => (string)file_get_contents($root . '/login.php'),
+            ] as $fNameW5 => $fSrcW5) {
+                if (preg_match_all('/<(input|select|textarea)\b[^>]*>/i', $fSrcW5, $mCtrlW5)) {
+                    foreach ($mCtrlW5[0] as $tagW5) {
+                        if (preg_match('/\btype\s*=\s*["\']hidden["\']/i', $tagW5)) {
+                            continue;
+                        }
+                        if (stripos($tagW5, 'autocomplete="off"') === false) {
+                            $missingAutoW5[] = $fNameW5 . ':' . trim($tagW5);
+                        }
+                    }
+                }
+            }
+            $loginSrcW5 = (string)file_get_contents($root . '/login.php');
+            $hasUndefinedLoginVars = (bool)preg_match('/var\(--(?:bg-main|font-family|border-color|primary|text-muted)\)/', $loginSrcW5);
+
+            qa_check("[WABA5-05] 100% de controles interactivos en configuracion, bandeja y login.php declaran autocomplete=\"off\" y login.php usa variables CSS oficiales de starfi_theme.css",
+                empty($missingAutoW5) &&
+                !$hasUndefinedLoginVars &&
+                strpos($loginSrcW5, 'var(--starfi-bg-light)') !== false &&
+                strpos($loginSrcW5, 'var(--font-body)') !== false &&
+                strpos($loginSrcW5, 'var(--starfi-primary)') !== false,
+                implode(' | ', $missingAutoW5)
+            );
         } finally {
             if (is_file($tmpFakeMimeFile)) {
                 @unlink($tmpFakeMimeFile);
@@ -3529,7 +3717,7 @@ if ($con) {
         $con->rollback();
         starfi_tx_set_active($con, false);
 
-        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952, 9953, 9954, 9955, 9956, 9957)")->fetch_assoc();
+        $chkClean = $con->query("SELECT COUNT(*) AS c FROM sedes WHERE id IN (9951, 9952, 9953, 9954, 9955, 9956, 9957, 9958)")->fetch_assoc();
         qa_check("ROLLBACK transaccional verificado (0 filas de prueba persistidas en BD)", intval($chkClean['c']) === 0);
     } catch (Throwable $e) {
         @$con->rollback();

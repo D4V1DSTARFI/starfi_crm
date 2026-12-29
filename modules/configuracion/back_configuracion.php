@@ -1061,6 +1061,16 @@ switch ($action) {
         $limite_solicitudes = intval(!empty($_POST['limite_solicitudes']) ? $_POST['limite_solicitudes'] : 1000);
         $observaciones = trim((string)($_POST['observaciones'] ?? ''));
 
+        if (!starfi_is_masked_or_empty_secret($submitted_meta_token) && starfi_is_hex64_token($submitted_meta_token)) {
+            http_response_code(422);
+            echo json_encode([
+                'status'  => 'error',
+                'code'    => 'INVALID_META_TOKEN_HEX64',
+                'message' => 'El valor ingresado en Token de Meta corresponde a un token local POS (64 caracteres hexadecimales). Ingrese un Token OAuth válido de Meta Graph API (EAA...) o déjelo vacío para usar el token global.'
+            ]);
+            exit;
+        }
+
         $datos_anteriores = null;
         if ($id_api_num > 0) {
             $datos_anteriores = cfg_fetch_one($con, "SELECT * FROM lineas_whatsapp WHERE id = ? LIMIT 1", "i", [$id_api_num]);
@@ -1068,14 +1078,14 @@ switch ($action) {
                 echo json_encode(['status' => 'error', 'message' => 'API no encontrada.']);
                 exit;
             }
-            if (starfi_is_masked_or_empty_secret($submitted_meta_token) || preg_match('/^[a-f0-9]{64}$/i', $submitted_meta_token)) {
+            if (starfi_is_masked_or_empty_secret($submitted_meta_token)) {
                 $token_meta = starfi_resolve_meta_oauth_token($datos_anteriores['meta_token'] ?? '');
             } else {
                 $token_meta = $submitted_meta_token;
             }
         } else {
-            if (starfi_is_masked_or_empty_secret($submitted_meta_token) || preg_match('/^[a-f0-9]{64}$/i', $submitted_meta_token)) {
-                $token_meta = defined('META_GLOBAL_TOKEN') ? trim((string)META_GLOBAL_TOKEN) : '';
+            if (starfi_is_masked_or_empty_secret($submitted_meta_token)) {
+                $token_meta = starfi_resolve_meta_oauth_token('');
             } else {
                 $token_meta = $submitted_meta_token;
             }
@@ -1339,8 +1349,17 @@ switch ($action) {
                 }
             }
 
-            $telefono_meta = $row['meta_app_id'];
+            $telefono_meta = trim((string)($row['meta_app_id'] ?? ''));
             $token_meta = starfi_resolve_meta_oauth_token($row['meta_token'] ?? '');
+            if ($telefono_meta === '' || $token_meta === '' || $token_meta === 'temp_token') {
+                http_response_code(422);
+                echo json_encode([
+                    'status'  => 'error',
+                    'code'    => 'OMITIDO_SIN_TOKEN',
+                    'message' => 'La línea seleccionada no dispone de un Token OAuth válido de Meta Graph API (EAA...) ni Phone Number ID activo para ejecutar la prueba.'
+                ]);
+                exit;
+            }
 
             $api_ver_cfg = defined('META_API_VERSION') ? META_API_VERSION : 'v23.0';
             $url = "https://graph.facebook.com/{$api_ver_cfg}/{$telefono_meta}/messages";

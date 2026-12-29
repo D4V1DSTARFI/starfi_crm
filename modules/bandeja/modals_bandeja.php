@@ -112,7 +112,7 @@
                         <i class="fa-solid fa-rotate me-1"></i> Sincronizar con Meta
                       </button>
                     </div>
-                    <select id="selectMetaOfficialTpl" class="form-select mb-3" style="border-radius: 12px;"></select>
+                    <select id="selectMetaOfficialTpl" autocomplete="off" class="form-select mb-3" style="border-radius: 12px;"></select>
 
                     <div id="metaTplMetaBadges" class="d-flex gap-2 mb-3 flex-wrap"></div>
 
@@ -156,7 +156,7 @@
                 <div class="row g-3 mb-3">
                   <div class="col-7">
                     <label class="form-label fw-bold small text-muted">Etapa del Embudo</label>
-                    <select id="qdEtapa" class="form-select" style="border-radius: 10px;">
+                    <select id="qdEtapa" autocomplete="off" class="form-select" style="border-radius: 10px;">
                       <option value="NUEVO_LEAD">📥 Nuevo Lead</option>
                       <option value="COTIZADO">📄 Cotizado</option>
                       <option value="EN_NEGOCIACION">🤝 En Negociación</option>
@@ -261,7 +261,7 @@
                     <div class="row g-2 mb-2">
                       <div class="col-6">
                         <label class="form-label small fw-bold text-secondary mb-1">Tipo</label>
-                        <select id="agTaskTipo" class="form-select form-select-sm">
+                        <select id="agTaskTipo" autocomplete="off" class="form-select form-select-sm">
                           <option value="SEGUIMIENTO">💬 Seguimiento</option>
                           <option value="LLAMADA">📞 Llamada</option>
                           <option value="COTIZACION">📄 Cotización</option>
@@ -272,7 +272,7 @@
                       </div>
                       <div class="col-6">
                         <label class="form-label small fw-bold text-secondary mb-1">Prioridad</label>
-                        <select id="agTaskPrioridad" class="form-select form-select-sm">
+                        <select id="agTaskPrioridad" autocomplete="off" class="form-select form-select-sm">
                           <option value="MEDIA">🟡 Media</option>
                           <option value="ALTA">🟠 Alta</option>
                           <option value="URGENTE">🔴 Urgente</option>
@@ -286,7 +286,7 @@
                     </div>
                     <div class="mb-2">
                       <label class="form-label small fw-bold text-secondary mb-1">Alertar en Barra Superior</label>
-                      <select id="agTaskRecordatorioMin" class="form-select form-select-sm">
+                      <select id="agTaskRecordatorioMin" autocomplete="off" class="form-select form-select-sm">
                         <option value="15">15 minutos antes</option>
                         <option value="5">5 minutos antes</option>
                         <option value="30">30 minutos antes</option>
@@ -374,7 +374,7 @@
                       </div>
                       <div class="col-4 d-flex align-items-end">
                         <div class="form-check mb-1">
-                          <input class="form-check-input" type="checkbox" id="qqAplicaIva" value="1">
+                          <input class="form-check-input" type="checkbox" id="qqAplicaIva" autocomplete="off" value="1">
                           <label class="form-check-label small fw-bold text-dark" for="qqAplicaIva">Aplicar IVA (16%)</label>
                         </div>
                       </div>

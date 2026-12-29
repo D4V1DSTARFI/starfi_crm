@@ -1195,7 +1195,7 @@ class QuickQuotePdfService
         $wamid = null;
         $estadoEnvioMsg = 'ENVIADO';
         $errorDetalleMsg = null;
-        $metaToken = trim((string)($chatRow['meta_token'] ?? ''));
+        $metaToken = starfi_resolve_meta_oauth_token($chatRow['meta_token'] ?? '');
         $phoneId = trim((string)($chatRow['phone_number_id'] ?? ''));
         $destinoWa = preg_replace('/[^0-9]/', '', (string)($chatRow['numero_whatsapp'] ?? ''));
         $totalFmt = number_format($totalUsd, 2);

@@ -1790,7 +1790,7 @@ function enviar_notificacion_interna_administrador($con, $id_sede, $id_conversac
  */
 function notificar_asesor_round_robin_api($linea_info, $asesor_rr, $nombre_cliente, $numero_cliente) {
     $phone_number_id = trim((string)($linea_info['meta_app_id'] ?? ''));
-    $meta_token = trim((string)($linea_info['meta_token'] ?? ''));
+    $meta_token = starfi_resolve_meta_oauth_token($linea_info['meta_token'] ?? '');
     $tel_raw = trim((string)($asesor_rr['telefono'] ?? ''));
     if ($phone_number_id === '' || $meta_token === '' || $meta_token === 'temp_token' || $tel_raw === '' || $tel_raw === '-') {
         return;

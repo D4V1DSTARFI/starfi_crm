@@ -13,50 +13,50 @@
                         <div class="row g-3">
                             <div class="col-md-8">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Razón Social <span class="text-danger">*</span></label>
-                                <input type="text" class="form-control form-control-premium" id="razon_social" name="razon_social" required placeholder="Ej: Caracas - Principal">
+                                <input type="text" autocomplete="off" class="form-control form-control-premium" id="razon_social" name="razon_social" required placeholder="Ej: Caracas - Principal">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">RIF <span class="text-danger">*</span></label>
-                                <input type="text" class="form-control form-control-premium" id="rif" name="rif" required placeholder="J-12345678-9">
+                                <input type="text" autocomplete="off" class="form-control form-control-premium" id="rif" name="rif" required placeholder="J-12345678-9">
                             </div>
                             
                             <div class="col-md-6">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Teléfono Principal</label>
-                                <input type="text" class="form-control form-control-premium" id="telefono" name="telefono" placeholder="+58 412 1234567">
+                                <input type="text" autocomplete="off" class="form-control form-control-premium" id="telefono" name="telefono" placeholder="+58 412 1234567">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Email</label>
-                                <input type="email" class="form-control form-control-premium" id="email" name="email" placeholder="sede@empresa.com">
+                                <input type="email" autocomplete="off" class="form-control form-control-premium" id="email" name="email" placeholder="sede@empresa.com">
                             </div>
                             
                             <div class="col-12">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Dirección Completa</label>
-                                <textarea class="form-control form-control-premium" id="direccion" name="direccion" rows="2"></textarea>
+                                <textarea autocomplete="off" class="form-control form-control-premium" id="direccion" name="direccion" rows="2"></textarea>
                             </div>
                             
                             <div class="col-md-4">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Ciudad</label>
-                                <input type="text" class="form-control form-control-premium" id="ciudad" name="ciudad">
+                                <input type="text" autocomplete="off" class="form-control form-control-premium" id="ciudad" name="ciudad">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Estado</label>
-                                <input type="text" class="form-control form-control-premium" id="estado_loc" name="estado_loc">
+                                <input type="text" autocomplete="off" class="form-control form-control-premium" id="estado_loc" name="estado_loc">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Código Postal</label>
-                                <input type="text" class="form-control form-control-premium" id="codigo_postal" name="codigo_postal">
+                                <input type="text" autocomplete="off" class="form-control form-control-premium" id="codigo_postal" name="codigo_postal">
                             </div>
                             
                             <div class="col-md-6">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Estado de la Sede</label>
-                                <select class="form-select form-select-premium" id="estado_sede" name="estado_sede">
+                                <select autocomplete="off" class="form-select form-select-premium" id="estado_sede" name="estado_sede">
                                     <option value="ACTIVO">Activo</option>
                                     <option value="INACTIVO">Inactivo</option>
                                 </select>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Tipo de Sede</label>
-                                <select class="form-select form-select-premium" id="tipo_sede" name="tipo_sede">
+                                <select autocomplete="off" class="form-select form-select-premium" id="tipo_sede" name="tipo_sede">
                                     <option value="PRINCIPAL">Principal</option>
                                     <option value="SUCURSAL">Sucursal</option>
                                     <option value="ALMACEN">Almacén</option>
@@ -66,7 +66,7 @@
                             
                             <div class="col-12">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Observaciones</label>
-                                <textarea class="form-control form-control-premium" id="observaciones" name="observaciones" rows="2"></textarea>
+                                <textarea autocomplete="off" class="form-control form-control-premium" id="observaciones" name="observaciones" rows="2"></textarea>
                             </div>
                         </div>
                     </form>
@@ -97,13 +97,13 @@
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;"><i class="fa-solid fa-circle-question me-1"></i> ¿Estado de la línea en Meta?</label>
                                 <div class="d-flex gap-4 mt-2 p-3 rounded" style="background-color: #F8FAFC; border: 1px dashed #CBD5E1;">
                                     <div class="form-check">
-                                        <input class="form-check-input" type="radio" name="api_type_meta" id="api_type_existing" value="existing" checked onchange="toggleApiExperience()">
+                                        <input autocomplete="off" class="form-check-input" type="radio" name="api_type_meta" id="api_type_existing" value="existing" checked onchange="toggleApiExperience()">
                                         <label class="form-check-label fw-bold text-dark cursor-pointer" for="api_type_existing">
                                             Ya registrado y verificado
                                         </label>
                                     </div>
                                     <div class="form-check">
-                                        <input class="form-check-input" type="radio" name="api_type_meta" id="api_type_new" value="new" onchange="toggleApiExperience()">
+                                        <input autocomplete="off" class="form-check-input" type="radio" name="api_type_meta" id="api_type_new" value="new" onchange="toggleApiExperience()">
                                         <label class="form-check-label fw-bold text-dark cursor-pointer" for="api_type_new">
                                             Nuevo (Requiere PIN/Alta)
                                         </label>
@@ -117,7 +117,7 @@
                             <div class="col-12" id="waba_container">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">WABA ID (WhatsApp Business Account ID)</label>
                                 <div class="input-group">
-                                    <input type="text" class="form-control form-control-premium" id="api_id_negocio" name="api_id_negocio" placeholder="1111084364465615">
+                                    <input type="text" autocomplete="off" class="form-control form-control-premium" id="api_id_negocio" name="api_id_negocio" placeholder="1111084364465615">
                                     <button class="btn btn-success fw-bold" type="button" id="btnFetchMeta" onclick="fetchMetaApis()" style="border-radius: 0 10px 10px 0;"><i class="fa-solid fa-cloud-arrow-down me-1"></i> Buscar Líneas</button>
                                 </div>
                                 <small class="text-muted d-block mt-1">Requerido para autocompletar números.</small>
@@ -126,7 +126,7 @@
                             <div class="col-12">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Token de Meta (Permanente / Opcional)</label>
                                 <div class="input-group">
-                                    <input type="password" class="form-control form-control-premium border-end-0" id="api_token_meta" name="api_token_meta" autocomplete="new-password" placeholder="Deje vacío para usar Token Global (.env) o ingrese EAA..." style="font-family: monospace;">
+                                    <input type="password" class="form-control form-control-premium border-end-0" id="api_token_meta" name="api_token_meta" autocomplete="off" placeholder="Deje vacío para usar Token Global (.env) o ingrese EAA..." style="font-family: monospace;">
                                     <button class="btn btn-outline-secondary" type="button" onclick="togglePasswordVisibility('api_token_meta')">
                                         <i class="fa-solid fa-eye" id="api_token_meta_eye"></i>
                                     </button>
@@ -137,12 +137,12 @@
                             <!-- Campos exclusivos para Alta (Número Nuevo) -->
                             <div class="col-md-6" id="phone_id_manual_container" style="display: none;">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">ID de Teléfono (Meta) <span class="text-danger">*</span></label>
-                                <input type="text" class="form-control form-control-premium" id="api_telefono_meta_manual" placeholder="123456789012345">
+                                <input type="text" autocomplete="off" class="form-control form-control-premium" id="api_telefono_meta_manual" placeholder="123456789012345">
                             </div>
                             <div class="col-md-6" id="pin_container" style="display: none;">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">PIN de 6 dígitos <span class="text-danger">*</span></label>
                                 <div class="input-group">
-                                    <input type="text" class="form-control form-control-premium" id="api_pin_meta" placeholder="123456" maxlength="6">
+                                    <input type="text" autocomplete="off" class="form-control form-control-premium" id="api_pin_meta" placeholder="123456" maxlength="6">
                                     <button class="btn btn-primary fw-bold" type="button" id="btnRegisterMeta" onclick="registerMetaPhone()" style="border-radius: 0 10px 10px 0;"><i class="fa-solid fa-check-circle me-1"></i> Dar Alta</button>
                                 </div>
                             </div>
@@ -152,7 +152,7 @@
                         <div class="row g-3 mb-3" id="select_number_container" style="display: none;">
                             <div class="col-12">
                                 <label class="form-label text-success fw-bold text-uppercase" style="font-size: 0.75rem;"><i class="fa-solid fa-list-check me-1"></i> Números Encontrados en Meta</label>
-                                <select class="form-select form-select-premium border-success" id="api_select_meta" onchange="autoFillMetaNumber()">
+                                <select autocomplete="off" class="form-select form-select-premium border-success" id="api_select_meta" onchange="autoFillMetaNumber()">
                                     <option value="">Seleccione un número de la lista...</option>
                                 </select>
                             </div>
@@ -162,40 +162,40 @@
                         <div class="row g-3">
                             <div class="col-12">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Sede Asignada <span class="text-danger">*</span></label>
-                                <select class="form-select form-select-premium" id="api_sede" name="api_sede" required>
+                                <select autocomplete="off" class="form-select form-select-premium" id="api_sede" name="api_sede" required>
                                     <option value="">Seleccione una sede...</option>
                                 </select>
                             </div>
                             
                             <div class="col-12">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Descripción Interna <span class="text-danger">*</span></label>
-                                <input type="text" class="form-control form-control-premium" id="api_descripcion" name="api_descripcion" required placeholder="Ej: Ventas - Sede Central">
+                                <input type="text" autocomplete="off" class="form-control form-control-premium" id="api_descripcion" name="api_descripcion" required placeholder="Ej: Ventas - Sede Central">
                             </div>
                             
                             <div class="col-md-6">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Teléfono de Negocio <span class="text-danger">*</span></label>
-                                <input type="text" class="form-control form-control-premium" id="api_telefono" name="api_telefono" required placeholder="+58 412 1234567">
+                                <input type="text" autocomplete="off" class="form-control form-control-premium" id="api_telefono" name="api_telefono" required placeholder="+58 412 1234567">
                             </div>
                             <div class="col-md-6" id="phone_id_readonly_container">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">ID de Teléfono (Meta) <span class="text-danger">*</span></label>
-                                <input type="text" class="form-control form-control-premium bg-light" id="api_telefono_meta" name="api_telefono_meta" required readonly placeholder="Se autocompleta">
+                                <input type="text" autocomplete="off" class="form-control form-control-premium bg-light" id="api_telefono_meta" name="api_telefono_meta" required readonly placeholder="Se autocompleta">
                             </div>
                             
                             <div class="col-md-6">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Estado Operativo</label>
-                                <select class="form-select form-select-premium" id="api_estado" name="api_estado">
+                                <select autocomplete="off" class="form-select form-select-premium" id="api_estado" name="api_estado">
                                     <option value="ACTIVO">Activo (Conectado)</option>
                                     <option value="INACTIVO">Inactivo</option>
                                 </select>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Límite Solicitudes (Opcional)</label>
-                                <input type="number" class="form-control form-control-premium" id="api_limite" name="api_limite" placeholder="1000">
+                                <input type="number" autocomplete="off" class="form-control form-control-premium" id="api_limite" name="api_limite" placeholder="1000">
                             </div>
                             
                             <div class="col-12">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Observaciones</label>
-                                <textarea class="form-control form-control-premium" id="api_observacion" name="api_observacion" rows="2"></textarea>
+                                <textarea autocomplete="off" class="form-control form-control-premium" id="api_observacion" name="api_observacion" rows="2"></textarea>
                             </div>
                         </div>
                     </form>
@@ -222,12 +222,12 @@
                         
                         <div class="mb-4">
                             <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Número de Prueba</label>
-                            <input type="text" class="form-control form-control-premium" id="telefono_test" placeholder="+58 412 1234567" value="+58 414 1209548">
+                            <input type="text" autocomplete="off" class="form-control form-control-premium" id="telefono_test" placeholder="+58 412 1234567" value="+58 414 1209548">
                         </div>
                         
                         <div class="mb-4">
                             <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Mensaje de Prueba</label>
-                            <textarea class="form-control form-control-premium" id="mensaje_test" rows="3">🧪 Mensaje de prueba desde STARFI WhatsApp API.
+                            <textarea autocomplete="off" class="form-control form-control-premium" id="mensaje_test" rows="3">🧪 Mensaje de prueba desde STARFI WhatsApp API.
 Si recibes este mensaje, la configuración es correcta.</textarea>
                         </div>
                         
@@ -302,12 +302,12 @@ Si recibes este mensaje, la configuración es correcta.</textarea>
                                     <div class="row g-3">
                                         <div class="col-md-6">
                                             <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Nombre de la Plantilla</label>
-                                            <input type="text" class="form-control form-control-premium" id="new_template_name" placeholder="ej: confirmacion_compra" oninput="this.value = this.value.toLowerCase().replace(/[^a-z0-9_]/g, '')">
+                                            <input type="text" autocomplete="off" class="form-control form-control-premium" id="new_template_name" placeholder="ej: confirmacion_compra" oninput="this.value = this.value.toLowerCase().replace(/[^a-z0-9_]/g, '')">
                                             <small class="text-muted">Solo minúsculas, números y guiones bajos (_).</small>
                                         </div>
                                         <div class="col-md-3">
                                             <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Categoría</label>
-                                            <select class="form-select form-select-premium" id="new_template_category">
+                                            <select autocomplete="off" class="form-select form-select-premium" id="new_template_category">
                                                 <option value="UTILITY">Utilidad (Ej: Recibos)</option>
                                                 <option value="MARKETING">Marketing</option>
                                                 <option value="AUTHENTICATION">Autenticación (OTP)</option>
@@ -315,7 +315,7 @@ Si recibes este mensaje, la configuración es correcta.</textarea>
                                         </div>
                                         <div class="col-md-3">
                                             <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Idioma</label>
-                                            <select class="form-select form-select-premium" id="new_template_lang">
+                                            <select autocomplete="off" class="form-select form-select-premium" id="new_template_lang">
                                                 <option value="es">Español</option>
                                                 <option value="en_US">Inglés (US)</option>
                                             </select>
@@ -323,7 +323,7 @@ Si recibes este mensaje, la configuración es correcta.</textarea>
                                         
                                         <div class="col-12 mt-4">
                                             <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Cuerpo del Mensaje (Body)</label>
-                                            <textarea class="form-control form-control-premium" id="new_template_body" rows="4" placeholder="Hola {{1}}, tu pedido {{2}} ha sido enviado."></textarea>
+                                            <textarea autocomplete="off" class="form-control form-control-premium" id="new_template_body" rows="4" placeholder="Hola {{1}}, tu pedido {{2}} ha sido enviado."></textarea>
                                             <small class="text-muted">Usa {{1}}, {{2}} para definir variables dinámicas.</small>
                                         </div>
                                     </div>
@@ -354,17 +354,17 @@ Si recibes este mensaje, la configuración es correcta.</textarea>
                         <div class="row g-3">
                             <div class="col-md-12">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Sede <span class="text-danger">*</span></label>
-                                <select class="form-select form-select-premium" id="resp_id_sede" name="id_sede" required>
+                                <select autocomplete="off" class="form-select form-select-premium" id="resp_id_sede" name="id_sede" required>
                                     <option value="">Seleccione una sede...</option>
                                 </select>
                             </div>
                             <div class="col-md-12">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Título Corto <span class="text-danger">*</span></label>
-                                <input type="text" class="form-control form-control-premium" id="resp_titulo" name="titulo" required placeholder="Ej: Saludo inicial">
+                                <input type="text" autocomplete="off" class="form-control form-control-premium" id="resp_titulo" name="titulo" required placeholder="Ej: Saludo inicial">
                             </div>
                             <div class="col-md-12">
                                 <label class="form-label text-muted fw-bold text-uppercase" style="font-size: 0.75rem;">Mensaje Completo <span class="text-danger">*</span></label>
-                                <textarea class="form-control form-control-premium" id="resp_mensaje" name="mensaje" rows="4" required placeholder="Hola, soy el asesor asignado. ¿En qué puedo ayudarte?"></textarea>
+                                <textarea autocomplete="off" class="form-control form-control-premium" id="resp_mensaje" name="mensaje" rows="4" required placeholder="Hola, soy el asesor asignado. ¿En qué puedo ayudarte?"></textarea>
                             </div>
                         </div>
                     </form>
@@ -401,7 +401,7 @@ Si recibes este mensaje, la configuración es correcta.</textarea>
                                 <div class="col-md-7">
                                     <div class="input-group">
                                         <span class="input-group-text bg-white text-muted border-end-0"><i class="fa-solid fa-search"></i></span>
-                                        <input type="text" class="form-control border-start-0" id="mapSearchInput" list="venezuelaCitiesDatalist" placeholder="Buscar ciudad o estado (ej: Caracas, Valencia, Maracaibo...)">
+                                        <input type="text" autocomplete="off" class="form-control border-start-0" id="mapSearchInput" list="venezuelaCitiesDatalist" placeholder="Buscar ciudad o estado (ej: Caracas, Valencia, Maracaibo...)">
                                         <datalist id="venezuelaCitiesDatalist"></datalist>
                                         <button class="btn btn-primary fw-bold px-3" type="button" onclick="buscarEnMapa()">
                                             <i class="fa-solid fa-magnifying-glass me-1"></i> Buscar
@@ -409,7 +409,7 @@ Si recibes este mensaje, la configuración es correcta.</textarea>
                                     </div>
                                 </div>
                                 <div class="col-md-5">
-                                    <select class="form-select" id="mapCityQuickSelect" onchange="seleccionarCiudadCatalogo(this.value)">
+                                    <select autocomplete="off" class="form-select" id="mapCityQuickSelect" onchange="seleccionarCiudadCatalogo(this.value)">
                                         <option value="">Catálogo rápido de ciudades...</option>
                                     </select>
                                 </div>
@@ -431,11 +431,11 @@ Si recibes este mensaje, la configuración es correcta.</textarea>
                             <div class="row g-2 align-items-center">
                                 <div class="col-sm-4">
                                     <label class="form-label small fw-bold text-muted mb-1">Latitud</label>
-                                    <input type="number" step="0.00001" min="-90" max="90" class="form-control form-control-sm font-monospace fw-bold" id="mapLatInput" value="10.48060" oninput="actualizarDesdeInputsManuales()">
+                                    <input type="number" step="0.00001" min="-90" max="90" autocomplete="off" class="form-control form-control-sm font-monospace fw-bold" id="mapLatInput" value="10.48060" oninput="actualizarDesdeInputsManuales()">
                                 </div>
                                 <div class="col-sm-4">
                                     <label class="form-label small fw-bold text-muted mb-1">Longitud</label>
-                                    <input type="number" step="0.00001" min="-180" max="180" class="form-control form-control-sm font-monospace fw-bold" id="mapLngInput" value="-66.90360" oninput="actualizarDesdeInputsManuales()">
+                                    <input type="number" step="0.00001" min="-180" max="180" autocomplete="off" class="form-control form-control-sm font-monospace fw-bold" id="mapLngInput" value="-66.90360" oninput="actualizarDesdeInputsManuales()">
                                 </div>
                                 <div class="col-sm-4">
                                     <div class="small fw-bold text-dark mb-1">
