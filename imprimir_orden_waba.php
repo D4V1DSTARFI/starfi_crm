@@ -364,8 +364,10 @@ if (!function_exists('starfi_prepare_waba_order_view_model')) {
             $costo_meta_total = $costo_meta_ord;
         }
 
-        $factor     = ($costo_meta_total > 0) ? (($costo_meta_total + $margen_total) / $costo_meta_total) : 1.0;
-        $totalRound = round(max(0.0, $monto_total_ord), 2);
+        $totalRound      = round(max(0.0, $monto_total_ord), 2);
+        $detPlusMargen   = $costo_meta_total + $margen_total;
+        $targetNumerator = ($totalRound > 0 && abs($detPlusMargen - $totalRound) > 0.05) ? $totalRound : $detPlusMargen;
+        $factor          = ($costo_meta_total > 0) ? ($targetNumerator / $costo_meta_total) : 1.0;
         $subtotal   = $totalRound;
         $impuesto   = 0.0;
         $total      = $totalRound;

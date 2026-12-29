@@ -8,6 +8,7 @@
  */
 
 require_once __DIR__ . '/../audit.php';
+require_once __DIR__ . '/../crm_sprint2_helper.php';
 
 class MetaTemplateService {
 
@@ -107,10 +108,7 @@ class MetaTemplateService {
         if (!$row) {
             return null;
         }
-        $token = trim((string)($row['meta_token'] ?? ''));
-        if ($token === '' && defined('META_GLOBAL_TOKEN') && META_GLOBAL_TOKEN !== '') {
-            $token = (string)META_GLOBAL_TOKEN;
-        }
+        $token = starfi_resolve_meta_oauth_token($row['meta_token'] ?? '');
         $row['resolved_token'] = $token;
         $row['waba_id'] = trim((string)($row['id_negocio'] ?? ''));
         return $row;

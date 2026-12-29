@@ -2298,7 +2298,7 @@ switch ($action) {
                         $hoy = intval($row['enviados_hoy']);
                         $disp = max(0, $lim - $hoy);
                         $pct = min(100, round(($hoy / $lim) * 100, 1));
-                        $token_efectivo = !empty($row['meta_token']) ? $row['meta_token'] : (defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '');
+                        $token_efectivo = starfi_resolve_meta_oauth_token($row['meta_token'] ?? '');
 
                         $base_mkt = floatval($row['costo_marketing_base_usd']);
                         $base_util = floatval($row['costo_utility_base_usd']);
@@ -2692,7 +2692,7 @@ switch ($action) {
 
         if ($lin) {
             $waba_id = trim((string)($lin['id_negocio'] ?? ''));
-            $token = !empty($lin['meta_token']) ? trim((string)$lin['meta_token']) : (defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '');
+            $token = starfi_resolve_meta_oauth_token($lin['meta_token'] ?? '');
 
             if ($waba_id !== '' && $token !== '') {
                 $url = "https://graph.facebook.com/{$apiVerGlobal}/{$waba_id}/message_templates?fields=name,status,language,category,components&limit=100";
@@ -2967,7 +2967,7 @@ switch ($action) {
             echo json_encode(['status' => 'error', 'message' => 'La sede seleccionada no posee una línea oficial de WhatsApp activa.']);
             exit;
         }
-        $token_efectivo = !empty($linea['meta_token']) ? trim((string)$linea['meta_token']) : (defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '');
+        $token_efectivo = starfi_resolve_meta_oauth_token($linea['meta_token'] ?? '');
         if (empty($linea['meta_app_id']) || $token_efectivo === '') {
             echo json_encode(['status' => 'error', 'message' => 'La línea de WhatsApp de esta sede no tiene configurado el Phone Number ID o Token de Meta.']);
             exit;
@@ -4229,7 +4229,7 @@ switch ($action) {
         $nombre_sede_actual = trim((string)($linea['nombre_sede'] ?? 'Sede'));
         $phone_id = trim((string)$linea['meta_app_id']);
         $waba_id_linea = trim((string)($linea['id_negocio'] ?? ''));
-        $token = !empty($linea['meta_token']) ? trim((string)$linea['meta_token']) : (defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '');
+        $token = starfi_resolve_meta_oauth_token($linea['meta_token'] ?? '');
 
         if ($waba_id_linea !== '' && $token !== '' && intval($camp['enviados'] ?? 0) === 0 && empty($waba_sub_cache['waba_sub_verified_' . $waba_id_linea])) {
             $ch_sub = curl_init("https://graph.facebook.com/{$apiVerGlobal}/{$waba_id_linea}/subscribed_apps");

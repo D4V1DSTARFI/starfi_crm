@@ -2619,7 +2619,7 @@ function conciliar_consumo_sede($con, $id_sede, $fecha_desde, $fecha_hasta) {
         while ($resLin && ($l = $resLin->fetch_assoc())) {
             $lineas[] = $l;
             if (!empty($l['id_negocio'])) {
-                $waba_ids[$l['id_negocio']] = $l['meta_token'] ?: (defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '');
+                $waba_ids[$l['id_negocio']] = starfi_resolve_meta_oauth_token($l['meta_token'] ?? '');
             }
             if (!empty($l['numero_telefono'])) {
                 $clean_num = preg_replace('/\D+/', '', (string)$l['numero_telefono']);
@@ -3067,8 +3067,9 @@ function starfi_notify_waba_order(
             $l = ($resL && $resL->num_rows > 0) ? $resL->fetch_assoc() : null;
             $stmtL->close();
         }
-        if ($l && !empty($l['meta_token']) && !empty($l['meta_app_id'])) {
-            $wabaToken  = $l['meta_token'];
+        $resolvedNotifToken = $l ? starfi_resolve_meta_oauth_token($l['meta_token'] ?? '') : '';
+        if ($l && $resolvedNotifToken !== '' && $resolvedNotifToken !== 'temp_token' && !empty($l['meta_app_id'])) {
+            $wabaToken  = $resolvedNotifToken;
             $wabaTarget = $waba_id !== '' ? $waba_id : (string)($l['id_negocio'] ?? '');
             $headersJson = ["Authorization: Bearer $wabaToken", "Content-Type: application/json"];
 
@@ -3936,7 +3937,9 @@ function starfi_build_waba_order_details_payload(
         $costo_meta_sum = floatval($orden['costo_meta']);
     }
 
-    $factor = ($costo_meta_sum > 0) ? (($costo_meta_sum + $margen_sum) / $costo_meta_sum) : 1.0;
+    $detPlusMargenOrd = $costo_meta_sum + $margen_sum;
+    $targetNumOrd     = ($monto_total_orden > 0 && abs($detPlusMargenOrd - $monto_total_orden) > 0.05) ? $monto_total_orden : $detPlusMargenOrd;
+    $factor           = ($costo_meta_sum > 0) ? ($targetNumOrd / $costo_meta_sum) : 1.0;
 
     $items_response = [];
     $is_first = true;

@@ -1623,3 +1623,27 @@ if (!function_exists('starfi_resolve_pdf_embeddable_image')) {
         return ['path' => '', 'type' => '', 'width' => 0, 'height' => 0];
     }
 }
+
+if (!function_exists('starfi_resolve_meta_oauth_token')) {
+    /**
+     * Resuelve el token OAuth de Meta Graph API de una línea WhatsApp:
+     * Si `meta_token` está vacío, enmascarado o contiene por error un hash local de 64-hex (`api_token` de sede),
+     * recurre automáticamente a `META_GLOBAL_TOKEN` (.env), preservando marcadores locales como `'temp_token'`.
+     */
+    function starfi_resolve_meta_oauth_token(?string $storedToken): string {
+        $tok = trim((string)$storedToken);
+        $globalTok = (defined('META_GLOBAL_TOKEN') && trim((string)META_GLOBAL_TOKEN) !== '')
+            ? trim((string)META_GLOBAL_TOKEN)
+            : '';
+        if (
+            $tok === '' ||
+            strpos($tok, '••••') !== false ||
+            strpos($tok, '****') !== false ||
+            strpos($tok, '••') !== false ||
+            preg_match('/^[a-f0-9]{64}$/i', $tok)
+        ) {
+            return $globalTok;
+        }
+        return $tok;
+    }
+}

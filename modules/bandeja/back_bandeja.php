@@ -1245,9 +1245,10 @@ switch ($action) {
                 $sede_conv = intval($chat_data['id_sede'] ?? 0);
             }
 
-            if ($chat_data && !empty($chat_data['meta_token']) && $chat_data['meta_token'] !== 'temp_token') {
+            $resolved_send_tok = $chat_data ? starfi_resolve_meta_oauth_token($chat_data['meta_token'] ?? '') : '';
+            if ($chat_data && $resolved_send_tok !== '' && $resolved_send_tok !== 'temp_token') {
                 $numero_destino = preg_replace('/[^0-9]/', '', $chat_data['numero_whatsapp']);
-                $meta_token = $chat_data['meta_token'];
+                $meta_token = $resolved_send_tok;
                 $phone_number_id = $chat_data['phone_number_id'];
 
                 $url = "https://graph.facebook.com/" . (defined('META_API_VERSION') ? META_API_VERSION : 'v23.0') . "/{$phone_number_id}/messages";
@@ -1520,9 +1521,10 @@ switch ($action) {
                 [$conversacion_id]
             );
 
-            if ($chat_data && !empty($chat_data['meta_token']) && $chat_data['meta_token'] !== 'temp_token' && !empty($chat_data['phone_number_id'])) {
+            $resolved_media_tok = $chat_data ? starfi_resolve_meta_oauth_token($chat_data['meta_token'] ?? '') : '';
+            if ($chat_data && $resolved_media_tok !== '' && $resolved_media_tok !== 'temp_token' && !empty($chat_data['phone_number_id'])) {
                 $numero_destino = preg_replace('/[^0-9]/', '', $chat_data['numero_whatsapp']);
-                $meta_token = $chat_data['meta_token'];
+                $meta_token = $resolved_media_tok;
                 $phone_number_id = $chat_data['phone_number_id'];
 
                 $media_url = "https://graph.facebook.com/" . (defined('META_API_VERSION') ? META_API_VERSION : 'v23.0') . "/{$phone_number_id}/media";
@@ -1712,7 +1714,7 @@ switch ($action) {
         }
         
         $numero_destino = preg_replace('/[^0-9]/', '', $msg['numero_whatsapp']);
-        $meta_token = $msg['meta_token'];
+        $meta_token = starfi_resolve_meta_oauth_token($msg['meta_token'] ?? '');
         $phone_number_id = $msg['phone_number_id'];
         
         if (empty($meta_token) || $meta_token === 'temp_token') {
@@ -1947,7 +1949,7 @@ switch ($action) {
                 if ($rowChat) {
                     $id_sede_csat = intval($rowChat['id_sede'] ?? $sede_close);
                     $numero_destino = preg_replace('/[^0-9]/', '', (string)($rowChat['numero_whatsapp'] ?? ''));
-                    $meta_token = trim((string)($rowChat['meta_token'] ?? ''));
+                    $meta_token = starfi_resolve_meta_oauth_token($rowChat['meta_token'] ?? '');
                     $phone_number_id = trim((string)($rowChat['phone_number_id'] ?? ''));
 
                     $guardCsat = ($id_sede_csat > 0)
@@ -2132,7 +2134,7 @@ switch ($action) {
             $id_sede_notif = intval($rowLinea['id_sede'] ?? ($datos_anteriores['id_sede'] ?? 0));
             $notif_waba_resultado = 'SIN_DESTINATARIO_WABA';
             if ($rowLinea) {
-                $meta_token = trim((string)($rowLinea['meta_token'] ?? ''));
+                $meta_token = starfi_resolve_meta_oauth_token($rowLinea['meta_token'] ?? '');
                 $phone_number_id = trim((string)($rowLinea['meta_app_id'] ?? ''));
                 
                 $rowAsig = bandeja_fetch_one($con, "SELECT COALESCE(up.nombre, u.usuario) AS nombre_asignador FROM usuario u LEFT JOIN usuario_perfil up ON u.id = up.id_usuario WHERE u.id = ? LIMIT 1", "i", [$agente_id]);
@@ -2609,7 +2611,7 @@ switch ($action) {
         $sede_id_eff = intval($lin['id_sede'] ?? $sede_tpl);
         $nombre_sede_eff = trim((string)($lin['nombre_sede'] ?? 'Nuestra Sede'));
         $waba_id = trim((string)($lin['id_negocio'] ?? ''));
-        $token = !empty($lin['meta_token']) ? trim((string)$lin['meta_token']) : (defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '');
+        $token = starfi_resolve_meta_oauth_token($lin['meta_token'] ?? '');
 
         $cache_file = sys_get_temp_dir() . DIRECTORY_SEPARATOR . "starfi_bandeja_tpls_sede_{$sede_id_eff}.json";
         $templates = [];
@@ -2822,7 +2824,7 @@ switch ($action) {
         }
 
         $numero_destino = preg_replace('/[^0-9]/', '', (string)$chat_data['numero_whatsapp']);
-        $meta_token = !empty($chat_data['meta_token']) ? trim((string)$chat_data['meta_token']) : (defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '');
+        $meta_token = starfi_resolve_meta_oauth_token($chat_data['meta_token'] ?? '');
         $phone_number_id = trim((string)($chat_data['phone_number_id'] ?? ''));
 
         $components = [];

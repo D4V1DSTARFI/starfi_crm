@@ -797,6 +797,7 @@ function save_mensaje($con, $id_mensaje_meta, $telefono_cliente, $timestamp, $cu
                     if (@$stmt_lt->execute()) {
                         $res_lt = $stmt_lt->get_result();
                         if ($res_lt && ($l_info = $res_lt->fetch_assoc())) {
+                            $l_info['meta_token'] = starfi_resolve_meta_oauth_token($l_info['meta_token'] ?? '');
                             enviar_mensaje_texto_api($con, $l_info, $telefono_cliente, '¡Gracias por tu calificación! Nos ayuda a mejorar.', $csat_conv_id);
                             marcar_como_leido_api($l_info, $id_mensaje_meta);
                         }
@@ -949,6 +950,7 @@ function save_mensaje($con, $id_mensaje_meta, $telefono_cliente, $timestamp, $cu
         }
 
         if ($linea_info) {
+            $linea_info['meta_token'] = starfi_resolve_meta_oauth_token($linea_info['meta_token'] ?? '');
             // Marcar el mensaje entrante como leído (doble check azul)
             marcar_como_leido_api($linea_info, $id_mensaje_meta);
 
@@ -1677,7 +1679,7 @@ function enviar_notificacion_interna_administrador($con, $id_sede, $id_conversac
         return;
     }
 
-    $meta_token = $rowLinea['meta_token'] ?? '';
+    $meta_token = starfi_resolve_meta_oauth_token($rowLinea['meta_token'] ?? '');
     $phone_number_id = $rowLinea['meta_app_id'] ?? '';
     if (empty($meta_token) || empty($phone_number_id)) {
         return;

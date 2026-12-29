@@ -2008,7 +2008,8 @@ if ($con) {
             $idOrdOt2A = (int)$con->insert_id;
             $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9955, 'NC-2026-9955B', '2026-11-16', '2026-11-30', '2026-12-01', '2020-01-20', 200, 25.0000, 2.7700, 27.7700, 'PENDIENTE')");
             $idOrdOt2B = (int)$con->insert_id;
-            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9955, 'NC-2026-9955C', '2026-12-01', '2026-12-05', '2026-12-06', '2026-12-25', 80, 18.0000, 2.0000, 20.0000, 'PENDIENTE')");
+            $fvigOt2C = date('Y-m-d', strtotime('+15 days'));
+            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9955, 'NC-2026-9955C', '2026-12-01', '2026-12-05', '2026-12-06', '$fvigOt2C', 80, 18.0000, 2.0000, 20.0000, 'PENDIENTE')");
             $idOrdOt2C = (int)$con->insert_id;
 
             // Registrar Intento #1 Consolidado sobre $idOrdOt2A ($13.33) + $idOrdOt2B ($27.77)
@@ -2383,7 +2384,8 @@ if ($con) {
             $expectedCodInt2 = 'PAG-' . date('Y') . '-' . str_pad((string)$idPagoIntento2, 5, '0', STR_PAD_LEFT);
             $delVerifiedBlocked = starfi_delete_waba_order_tx($con, $idOrdOt2A, 1, 9955);
 
-            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9955, 'NC-2026-9955D', '2026-12-06', '2026-12-09', '2026-12-10', '2026-12-28', 50, 10.0000, 1.0000, 11.0000, 'PENDIENTE')");
+            $fvigOt2D = date('Y-m-d', strtotime('+18 days'));
+            $con->query("INSERT INTO waba_ordenes_cobro (id_sede, codigo_orden, fecha_desde, fecha_hasta, fecha_emision, fecha_vencimiento, mensajes_totales, costo_meta, margen_ganancia, monto_total, estado) VALUES (9955, 'NC-2026-9955D', '2026-12-06', '2026-12-09', '2026-12-10', '$fvigOt2D', 50, 10.0000, 1.0000, 11.0000, 'PENDIENTE')");
             $idOrdDelOrphan = (int)$con->insert_id;
             $regOrphanTest = starfi_report_waba_payment(
                 $con,

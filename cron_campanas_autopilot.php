@@ -471,7 +471,7 @@ foreach ($campanas_pendientes as $camp) {
     $id_empresa = intval($linea['id_empresa'] ?? 1);
     $nombre_sede_actual = trim((string)($linea['nombre_sede'] ?? 'Sede'));
     $phone_id = trim((string)$linea['meta_app_id']);
-    $token = !empty($linea['meta_token']) ? trim((string)$linea['meta_token']) : (defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '');
+    $token = starfi_resolve_meta_oauth_token($linea['meta_token'] ?? '');
 
     // Obtener lote pendiente de hoy
     $lote_dest = [];

@@ -233,7 +233,7 @@ if (!$is_master) {
     }
 }
 
-$meta_token = trim((string)($chatRow['meta_token'] ?? ''));
+$meta_token = starfi_resolve_meta_oauth_token($chatRow['meta_token'] ?? '');
 
 // 2. Si media_id apunta a ruta local o prefijo media_*, verificar pertenencia a id_conversacion ANTES de servir (Anti-IDOR)
 if (strpos($media_id, '/assets/uploads/') !== false || strpos($media_id, 'media_') !== false) {

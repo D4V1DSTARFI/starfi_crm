@@ -1068,14 +1068,13 @@ switch ($action) {
                 echo json_encode(['status' => 'error', 'message' => 'API no encontrada.']);
                 exit;
             }
-            if (starfi_is_masked_or_empty_secret($submitted_meta_token)) {
-                $existing_tok = trim((string)($datos_anteriores['meta_token'] ?? ''));
-                $token_meta = ($existing_tok !== '') ? $existing_tok : (defined('META_GLOBAL_TOKEN') ? trim((string)META_GLOBAL_TOKEN) : '');
+            if (starfi_is_masked_or_empty_secret($submitted_meta_token) || preg_match('/^[a-f0-9]{64}$/i', $submitted_meta_token)) {
+                $token_meta = starfi_resolve_meta_oauth_token($datos_anteriores['meta_token'] ?? '');
             } else {
                 $token_meta = $submitted_meta_token;
             }
         } else {
-            if (starfi_is_masked_or_empty_secret($submitted_meta_token)) {
+            if (starfi_is_masked_or_empty_secret($submitted_meta_token) || preg_match('/^[a-f0-9]{64}$/i', $submitted_meta_token)) {
                 $token_meta = defined('META_GLOBAL_TOKEN') ? trim((string)META_GLOBAL_TOKEN) : '';
             } else {
                 $token_meta = $submitted_meta_token;
@@ -1341,7 +1340,7 @@ switch ($action) {
             }
 
             $telefono_meta = $row['meta_app_id'];
-            $token_meta = !empty($row['meta_token']) ? $row['meta_token'] : (defined('META_GLOBAL_TOKEN') ? META_GLOBAL_TOKEN : '');
+            $token_meta = starfi_resolve_meta_oauth_token($row['meta_token'] ?? '');
 
             $api_ver_cfg = defined('META_API_VERSION') ? META_API_VERSION : 'v23.0';
             $url = "https://graph.facebook.com/{$api_ver_cfg}/{$telefono_meta}/messages";

@@ -11,6 +11,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/core/audit.php';
+require_once __DIR__ . '/core/crm_sprint2_helper.php';
 require_once __DIR__ . '/core/services/WabaBillingGuardService.php';
 
 // Política CORS restringida (solo orígenes explícitos en ALLOWED_CORS_ORIGINS o mismo host)
@@ -473,10 +474,7 @@ if (strtoupper(trim((string)($row_auth['estado_sede'] ?? ''))) !== 'ACTIVO') {
 }
 
 $telefonoID = trim((string)($row_auth['meta_app_id'] ?? ''));
-$token = trim((string)($row_auth['meta_token'] ?? ''));
-if ($token === '' && defined('META_GLOBAL_TOKEN') && META_GLOBAL_TOKEN !== '') {
-    $token = META_GLOBAL_TOKEN;
-}
+$token = starfi_resolve_meta_oauth_token($row_auth['meta_token'] ?? '');
 $id_linea = intval($row_auth['id_linea'] ?? 0);
 $id_empresa = intval($row_auth['id_empresa'] ?? 1);
 $crm_id_sede = intval($row_auth['crm_id_sede'] ?? 0);
